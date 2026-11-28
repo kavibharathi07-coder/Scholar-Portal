@@ -18,12 +18,16 @@ from app.schemas.student_tasks import TaskStatus
 UPLOAD_DIRECTORY = Path("uploads/student_submissions")
 
 
-def _get_student_record(db: Session, user: User) -> Student:
-    student_record = (
+def _find_student_record(db: Session, user: User) -> Student | None:
+    return (
         db.query(Student)
         .filter(Student.user_id == user.id)
         .first()
     )
+
+
+def _get_student_record(db: Session, user: User) -> Student:
+    student_record = _find_student_record(db, user)
 
     if student_record is None:
         raise HTTPException(
@@ -179,17 +183,17 @@ def fetch_student_profile(
     db: Session,
     student: User,
 ) -> dict:
-    student_record = _get_student_record(db, student)
+    student_record = _find_student_record(db, student)
 
     return {
-        "id": student_record.id,
+        "id": student_record.id if student_record else student.id,
         "name": student.name,
         "email": student.email,
         "phone": getattr(student, "phone", None),
         "roll_no": getattr(student_record, "roll_no", None),
-        "department": student_record.department,
-        "year": student_record.year,
-        "mentor": _get_mentor_name(student_record),
+        "department": student_record.department if student_record else None,
+        "year": student_record.year if student_record else None,
+        "mentor": _get_mentor_name(student_record) if student_record else None,
     }
 
 

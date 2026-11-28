@@ -108,6 +108,35 @@ class StudentDashboardEndpointTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 401)
 
+    def test_profile_returns_user_data_when_student_record_is_missing(self):
+        user = User(
+            name="Profile Only Student",
+            email="profile-only@rajalakshmi.edu.in",
+            password_hash="unused",
+            role="student",
+        )
+        self.db.add(user)
+        self.db.commit()
+
+        token = jwt.encode(
+            {
+                "sub": str(user.id),
+                "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+            },
+            settings.SECRET_KEY,
+            algorithm=settings.ALGORITHM,
+        )
+        self.client.cookies.set("access_token", token)
+
+        response = self.client.get("/api/v1/student/profile")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["id"], user.id)
+        self.assertEqual(response.json()["data"]["name"], user.name)
+        self.assertIsNone(response.json()["data"]["department"])
+        self.assertIsNone(response.json()["data"]["year"])
+        self.assertIsNone(response.json()["data"]["mentor"])
+
     def test_profile_patch_persists_supported_fields(self):
         response = self.client.patch(
             "/api/v1/student/profile",
