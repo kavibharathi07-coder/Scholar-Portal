@@ -1,6 +1,13 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { logoutUser } from "../services/authService";
+import {
+  getStudentDashboard,
+  getStudentProfile,
+  getStudentProgress,
+  getStudentTasks,
+  logoutUser,
+  submitStudentTask,
+} from "../services/authService";
 
 import {
   ChevronRight,
@@ -117,15 +124,18 @@ export default function StudentDashboard() {
   // PROFILE STATES
   // ==================================================
 
-  const [isOpen, setIsOpen] =
-    useState(false);
+  const [isOpen, setIsOpen] = useState(false);
 
-  const [profile] = useState({
-    name: "Kavibharathi",
-    email: "kavi@rajalakshmi.edu.in",
+  const [profile, setProfile] = useState({
+    name: "Student",
+    email: "",
     avatar:
       "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=200&q=80",
   });
+
+  const [dashboardStats, setDashboardStats] = useState(null);
+  const [progressData, setProgressData] = useState(null);
+  const [loadError, setLoadError] = useState("");
 
   // ==================================================
   // CONFIRMATION MODAL
@@ -191,42 +201,11 @@ export default function StudentDashboard() {
   const handleAddTask = (event) => {
     event.preventDefault();
 
-    if (
-      !newTaskTitle.trim() ||
-      isSelectedDayPast
-    ) {
+    if (!newTaskTitle.trim() || isSelectedDayPast) {
       return;
     }
 
-    const newTask = {
-      id: Date.now(),
-      title: newTaskTitle.trim(),
-      completed: false,
-      locked: false,
-      proofName: null,
-      proofType: null,
-      proofUrl: null,
-    };
-
-    setTasks((previousTasks) => ({
-      ...previousTasks,
-
-      [selectedDay]: [
-        ...(previousTasks[selectedDay] || []),
-        newTask,
-      ],
-    }));
-
-    // Go to the last page after adding
-    const newTaskCount =
-      currentDayTasks.length + 1;
-
-    const newTotalPages = Math.ceil(
-      newTaskCount / TASKS_PER_PAGE
-    );
-
-    setCurrentPage(newTotalPages);
-
+    alert("Tasks can only be created by the mentor. This dashboard is ready to submit assigned tasks.");
     setNewTaskTitle("");
   };
 
@@ -296,67 +275,23 @@ export default function StudentDashboard() {
   // CONFIRM ACTION
   // ==================================================
 
-  const handleConfirmAction = () => {
-    const {
-      taskId,
-      actionType,
-      pendingFile,
-    } = confirmModal;
+  const handleConfirmAction = async () => {
+    const { taskId, actionType, pendingFile } = confirmModal;
 
-    setTasks((previousTasks) => ({
-      ...previousTasks,
-
-      [selectedDay]: (
-        previousTasks[selectedDay] || []
-      ).map((task) => {
-        if (task.id !== taskId) {
-          return task;
-        }
-
-        // ------------------------------------------
-        // CHECKBOX CONFIRMATION
-        // ------------------------------------------
-
-        if (actionType === "TOGGLE") {
-          return {
-            ...task,
-            completed: !task.completed,
-            locked: true,
-          };
-        }
-
-        // ------------------------------------------
-        // FILE UPLOAD CONFIRMATION
-        // ------------------------------------------
-
-        if (
-          actionType === "UPLOAD" &&
-          pendingFile
-        ) {
-          const isPdf =
-            pendingFile.type ===
-            "application/pdf";
-
-          const fileUrl =
-            URL.createObjectURL(
-              pendingFile
-            );
-
-          return {
-            ...task,
-            proofName: pendingFile.name,
-            proofType: isPdf
-              ? "pdf"
-              : "image",
-            proofUrl: fileUrl,
-            completed: true,
-            locked: true,
-          };
-        }
-
-        return task;
-      }),
-    }));
+    if (actionType === "UPLOAD" && pendingFile) {
+      try {
+        await submitStudentTask({
+          taskId,
+          comment: "Proof submitted from the Student Dashboard",
+          file: pendingFile,
+        });
+        await refreshStudentData();
+      } catch (error) {
+        const message = error.message || "Could not submit proof.";
+        setLoadError(message);
+        alert(message);
+      }
+    }
 
     setConfirmModal({
       isOpen: false,
@@ -402,6 +337,67 @@ export default function StudentDashboard() {
       setCurrentPage(page);
     }
   };
+
+  // ==================================================
+  // DATA FETCHING
+  // ==================================================
+
+  const refreshStudentData = async () => {
+    try {
+      setLoadError("");
+      const [dashboardResult, profileResult, tasksResult, progressResult] =
+        await Promise.all([
+          getStudentDashboard(),
+          getStudentProfile(),
+          getStudentTasks({ limit: 100 }),
+          getStudentProgress(),
+        ]);
+
+      const profileData = profileResult.data;
+      setProfile((previous) => ({
+        ...previous,
+        name: profileData.name,
+        email: profileData.email,
+      }));
+      setDashboardStats(dashboardResult.data.stats);
+      setProgressData(progressResult.data);
+
+      const groupedTasks = {
+        Monday: [],
+        Tuesday: [],
+        Wednesday: [],
+        Thursday: [],
+        Friday: [],
+      };
+
+      for (const apiTask of tasksResult.data || []) {
+        const dueDate = new Date(`${apiTask.due_date}T00:00:00`);
+        const dayName = WEEKDAYS[dueDate.getDay() - 1];
+        const weekday = WEEKDAYS.includes(dayName) ? dayName : "Monday";
+        const status = String(apiTask.status).toUpperCase();
+
+        groupedTasks[weekday].push({
+          id: apiTask.task_id,
+          title: apiTask.title,
+          description: apiTask.description,
+          completed: status === "APPROVED",
+          locked: status === "APPROVED" || status === "SUBMITTED",
+          proofName: null,
+          proofType: null,
+          proofUrl: null,
+          status,
+        });
+      }
+
+      setTasks(groupedTasks);
+    } catch (error) {
+      setLoadError(error.message || "Could not load student data.");
+    }
+  };
+
+  useEffect(() => {
+    refreshStudentData();
+  }, []);
 
   // ==================================================
   // UI
@@ -760,7 +756,7 @@ export default function StudentDashboard() {
                     </span>
 
                     <span
-                      className={`text-xs px-2 py-0.5 rounded-full ${
+                      className={`text-xs px-2 py-0.5 rounded ${
                         isSelected
                           ? "bg-indigo-500 text-white"
                           : "bg-slate-200 text-slate-600"
