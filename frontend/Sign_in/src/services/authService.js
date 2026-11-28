@@ -89,30 +89,3 @@ export const resetPassword = (email, otp, newPassword, confirmPassword) =>
       confirm_password: confirmPassword,
     }),
   });
-
-  // Student Dashboard
-
-export const getStudentDashboard = () => apiRequest("/student/dashboard");
-export const getStudentProfile = () => apiRequest("/student/profile");
-export const updateStudentProfile = (updates) =>
-  apiRequest("/student/profile", {
-    method: "PATCH",
-    body: JSON.stringify(updates),
-  });
-export const getStudentTasks = ({ status, page = 1, limit = 100 } = {}) => {
-  const params = new URLSearchParams();
-  if (status) params.set("status", status);
-  params.set("page", String(page));
-  params.set("limit", String(limit));
-  return apiRequest(`/student/tasks?${params.toString()}`);
-};
-export const submitStudentTask = ({ taskId, comment, file }) => {
-  const formData = new FormData();
-  formData.append("comment", comment);
-  formData.append("file", file);
-  return apiRequest(`/student/tasks/${taskId}/submissions`, {
-    method: "POST",
-    body: formData,
-  });
-};
-export const getStudentProgress = () => apiRequest("/student/progress");

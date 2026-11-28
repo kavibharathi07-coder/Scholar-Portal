@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { logoutUser } from "../services/authService";
 import {
   getStudentDashboard,
   getStudentProfile,
   getStudentProgress,
   getStudentTasks,
-  logoutUser,
   submitStudentTask,
-} from "../services/authService";
+  updateStudentProfile,
+} from "../services/studentApi";
 
 import {
   ChevronRight,
@@ -129,12 +130,24 @@ export default function StudentDashboard() {
   const [profile, setProfile] = useState({
     name: "Student",
     email: "",
+    department: "",
+    year: "",
+    mentor: "",
     avatar:
       "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=200&q=80",
   });
 
+  const [profileEdit, setProfileEdit] = useState({
+    isOpen: false,
+    name: "",
+    department: "",
+    year: "",
+  });
+
   const [dashboardStats, setDashboardStats] = useState(null);
   const [progressData, setProgressData] = useState(null);
+  const [recentTasks, setRecentTasks] = useState([]);
+  const [recentActivity, setRecentActivity] = useState([]);
   const [loadError, setLoadError] = useState("");
 
   // ==================================================
@@ -214,19 +227,8 @@ export default function StudentDashboard() {
   // ==================================================
 
   const triggerToggleConfirm = (task) => {
-    if (
-      task.locked ||
-      isSelectedDayPast
-    ) {
-      return;
-    }
-
-    setConfirmModal({
-      isOpen: true,
-      taskId: task.id,
-      actionType: "TOGGLE",
-      pendingFile: null,
-    });
+    if (task.locked || isSelectedDayPast) return;
+    alert("Use Upload Proof to submit this task.");
   };
 
   // ==================================================
@@ -247,17 +249,20 @@ export default function StudentDashboard() {
       return;
     }
 
-    const isPdf =
-      file.type === "application/pdf";
+    const allowedExtensions = [".pdf", ".zip", ".doc", ".docx", ".txt", ".png", ".jpg", ".jpeg"];
+    const extension = file.name.toLowerCase().slice(file.name.toLowerCase().lastIndexOf("."));
 
-    const isImage =
-      file.type.startsWith("image/");
-
-    if (!isPdf && !isImage) {
+    if (!allowedExtensions.includes(extension)) {
       alert(
-        "Please upload an image file (PNG/JPG) or a PDF."
+        "Please upload PDF, ZIP, DOC, DOCX, TXT, PNG, JPG, or JPEG only."
       );
+      event.target.value = "";
+      return;
+    }
 
+    if (file.size > 10 * 1024 * 1024) {
+      alert("The uploaded file must be 10 MB or smaller.");
+      event.target.value = "";
       return;
     }
 
@@ -309,6 +314,47 @@ export default function StudentDashboard() {
     setIsOpen(false);
   };
 
+  const openProfileEditor = () => {
+    setProfileEdit({
+      isOpen: true,
+      name: profile.name,
+      department: profile.department,
+      year: profile.year === "" ? "" : String(profile.year),
+    });
+    setIsOpen(false);
+  };
+
+  const handleProfileUpdate = async (event) => {
+    event.preventDefault();
+
+    const updates = {
+      name: profileEdit.name.trim(),
+      department: profileEdit.department.trim(),
+      year: profileEdit.year === "" ? undefined : Number(profileEdit.year),
+    };
+
+    const supportedUpdates = Object.fromEntries(
+      Object.entries(updates).filter(([, value]) => value !== undefined)
+    );
+
+    try {
+      const response = await updateStudentProfile(supportedUpdates);
+      const updated = response.data;
+      setProfile((previous) => ({
+        ...previous,
+        name: updated.name,
+        email: updated.email,
+        department: updated.department || "",
+        year: updated.year ?? "",
+        mentor: updated.mentor || "",
+      }));
+      setProfileEdit((previous) => ({ ...previous, isOpen: false }));
+      await refreshStudentData();
+    } catch (error) {
+      alert(error.message || "Could not update profile.");
+    }
+  };
+
   // ==================================================
   // SIGN OUT
   // ==================================================
@@ -358,9 +404,14 @@ export default function StudentDashboard() {
         ...previous,
         name: profileData.name,
         email: profileData.email,
+        department: profileData.department || "",
+        year: profileData.year ?? "",
+        mentor: profileData.mentor || "",
       }));
       setDashboardStats(dashboardResult.data.stats);
       setProgressData(progressResult.data);
+      setRecentTasks(dashboardResult.data.recent_tasks || []);
+      setRecentActivity(dashboardResult.data.recent_activity || []);
 
       const groupedTasks = {
         Monday: [],
@@ -371,12 +422,16 @@ export default function StudentDashboard() {
       };
 
       for (const apiTask of tasksResult.data || []) {
-        const dueDate = new Date(`${apiTask.due_date}T00:00:00`);
-        const dayName = WEEKDAYS[dueDate.getDay() - 1];
-        const weekday = WEEKDAYS.includes(dayName) ? dayName : "Monday";
+        const assignedDate = new Date(`${apiTask.assigned_date}T00:00:00`);
+        const weekday = WEEKDAYS.includes(
+          ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][assignedDate.getDay()]
+        )
+          ? ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][assignedDate.getDay()]
+          : "Monday";
+        const targetDay = WEEKDAYS.includes(weekday) ? weekday : "Monday";
         const status = String(apiTask.status).toUpperCase();
 
-        groupedTasks[weekday].push({
+        groupedTasks[targetDay].push({
           id: apiTask.task_id,
           title: apiTask.title,
           description: apiTask.description,
@@ -575,9 +630,7 @@ export default function StudentDashboard() {
 
                       <button
                         type="button"
-                        onClick={
-                          closeProfileDropdown
-                        }
+                        onClick={openProfileEditor}
                         className="group flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-slate-100"
                       >
 
@@ -1042,7 +1095,7 @@ export default function StudentDashboard() {
 
                                   <input
                                     type="file"
-                                    accept="image/*,.pdf"
+                                    accept=".pdf,.zip,.doc,.docx,.txt,.png,.jpg,.jpeg"
                                     onChange={(
                                       event
                                     ) =>
@@ -1186,11 +1239,135 @@ export default function StudentDashboard() {
 
             </div>
 
+            {/* ==================================================
+                DASHBOARD STATS & RECENT ACTIVITY
+            ================================================== */}
+
+            {loadError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+                {loadError}
+              </div>
+            )}
+
+            <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+              {{
+                "Assigned": dashboardStats?.assigned_tasks,
+                "Completed": dashboardStats?.completed_tasks ?? progressData?.completed_tasks,
+                "Pending": dashboardStats?.pending_tasks ?? progressData?.pending_tasks,
+                "In Review": dashboardStats?.pending_review ?? progressData?.pending_review,
+                "Progress": progressData ? `${progressData.completion_percentage}%` : "—",
+              } && Object.entries({
+                "Assigned": dashboardStats?.assigned_tasks,
+                "Completed": dashboardStats?.completed_tasks ?? progressData?.completed_tasks,
+                "Pending": dashboardStats?.pending_tasks ?? progressData?.pending_tasks,
+                "In Review": dashboardStats?.pending_review ?? progressData?.pending_review,
+                "Progress": progressData ? `${progressData.completion_percentage}%` : "—",
+              }).map(([label, value]) => (
+                <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{label}</p>
+                  <p className="mt-1 text-xl font-bold text-slate-900">{value ?? 0}</p>
+                </div>
+              ))}
+            </section>
+
+            {progressData?.progress_history?.length > 0 && (
+              <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <h2 className="text-sm font-bold text-slate-900">Recent Tasks</h2>
+                  <div className="mt-3 space-y-2">
+                    {(recentTasks.length ? recentTasks : progressData.progress_history.slice(0, 5)).slice(0, 5).map((task, index) => (
+                      <div key={task.task_id ?? index} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-sm">
+                        <span className="truncate pr-3 font-medium text-slate-700">{task.title || `Week ${task.week_number}`}</span>
+                        <span className="text-xs font-semibold text-indigo-600">{task.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <h2 className="text-sm font-bold text-slate-900">Recent Activity</h2>
+                  <div className="mt-3 space-y-2">
+                    {recentActivity.length ? recentActivity.slice(0, 5).map((item, index) => (
+                      <div key={`${item.task_id}-${item.work_id ?? index}`} className="rounded-xl bg-slate-50 px-3 py-2 text-sm">
+                        <p className="font-medium text-slate-700">{item.activity}</p>
+                        <p className="truncate text-xs text-slate-500">{item.description}</p>
+                      </div>
+                    )) : (
+                      <p className="text-sm text-slate-400">No recent activity.</p>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
           </main>
 
         </div>
 
       </div>
+
+      {/* ==================================================
+          PROFILE EDIT MODAL
+      ================================================== */}
+
+      {profileEdit.isOpen && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleProfileUpdate} className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">Edit Profile</h3>
+              <p className="text-xs text-slate-500 mt-1">Only name, department, and year can be updated.</p>
+            </div>
+
+            <label className="block text-sm font-medium text-slate-700">
+              Name
+              <input
+                value={profileEdit.name}
+                onChange={(event) => setProfileEdit((previous) => ({ ...previous, name: event.target.value }))}
+                required
+                className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </label>
+
+            <label className="block text-sm font-medium text-slate-700">
+              Department
+              <input
+                value={profileEdit.department}
+                onChange={(event) => setProfileEdit((previous) => ({ ...previous, department: event.target.value }))}
+                required
+                className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </label>
+
+            <label className="block text-sm font-medium text-slate-700">
+              Year
+              <input
+                type="number"
+                min="1"
+                max="5"
+                value={profileEdit.year}
+                onChange={(event) => setProfileEdit((previous) => ({ ...previous, year: event.target.value }))}
+                className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </label>
+
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setProfileEdit((previous) => ({ ...previous, isOpen: false }))}
+                className="px-4 py-2 text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* ==================================================
           CONFIRMATION MODAL
