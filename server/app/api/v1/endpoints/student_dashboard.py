@@ -130,42 +130,42 @@ async def create_task_submission(
     db: Session = Depends(get_db),
     current_user: User = Depends(_require_student),
 ) -> TaskSubmissionResponse:
-    cleaned_comment = comment.strip()
-    if not cleaned_comment:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Comment cannot be empty or whitespace.",
-        )
-
-    filename = (file.filename or "").strip()
-    if not filename:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file must have a valid filename.",
-        )
-
-    ext = os.path.splitext(filename)[1].lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported file type '{ext}'. Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}.",
-        )
-
-    file_bytes = await file.read()
-
-    if not file_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file is empty.",
-        )
-
-    if len(file_bytes) > MAX_SUBMISSION_FILE_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="File size exceeds the 10 MB limit.",
-        )
-
     try:
+        cleaned_comment = comment.strip()
+        if not cleaned_comment:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Comment cannot be empty or whitespace.",
+            )
+
+        filename = (file.filename or "").strip()
+        if not filename:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded file must have a valid filename.",
+            )
+
+        ext = os.path.splitext(filename)[1].lower()
+        if ext not in ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported file type '{ext}'. Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}.",
+            )
+
+        file_bytes = await file.read(MAX_SUBMISSION_FILE_BYTES + 1)
+
+        if len(file_bytes) > MAX_SUBMISSION_FILE_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="File size exceeds the 10 MB limit.",
+            )
+
+        if not file_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded file is empty.",
+            )
+
         submission_result = submit_student_task(
             db=db,
             student=current_user,
@@ -173,11 +173,6 @@ async def create_task_submission(
             comment=cleaned_comment,
             file=file,
             file_bytes=file_bytes,
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred while submitting the task: {str(e)}",
         )
     finally:
         await file.close()
