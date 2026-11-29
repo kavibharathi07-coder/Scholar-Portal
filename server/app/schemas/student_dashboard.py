@@ -1,6 +1,9 @@
-from typing import Any
+from datetime import date
+from enum import Enum
 
 from pydantic import BaseModel, Field
+
+from app.schemas.student_submission import StudentSubmissionData
 
 
 class StudentInfo(BaseModel):
@@ -10,18 +13,36 @@ class StudentInfo(BaseModel):
     mentor: str = Field(..., min_length=1)
 
 
-class DashboardStats(BaseModel):
-    assigned_tasks: int = Field(..., ge=0)
-    completed_tasks: int = Field(..., ge=0)
-    pending_tasks: int = Field(..., ge=0)
-    pending_review: int = Field(..., ge=0)
+class StudentDayStatus(str, Enum):
+    OPEN = "open"
+    SUBMITTED = "submitted"
+    MISSED = "missed"
+
+
+class StudentWeekProgress(BaseModel):
+    completed_days: int = Field(..., ge=0)
+    elapsed_days: int = Field(..., ge=0)
+    completion_percentage: float = Field(..., ge=0.0, le=100.0)
+
+
+class StudentWeekDay(BaseModel):
+    date: date
+    day_of_week: str
+    status: StudentDayStatus
+    submission: StudentSubmissionData | None = None
+
+
+class CurrentWeekData(BaseModel):
+    week_start: date
+    week_end: date
+    as_of_date: date
+    progress: StudentWeekProgress
+    days: list[StudentWeekDay]
 
 
 class StudentDashboardData(BaseModel):
     student: StudentInfo
-    stats: DashboardStats
-    recent_tasks: list[dict[str, Any]] = Field(default_factory=list)
-    recent_activity: list[dict[str, Any]] = Field(default_factory=list)
+    current_week: CurrentWeekData
 
 
 class StudentDashboardResponse(BaseModel):
