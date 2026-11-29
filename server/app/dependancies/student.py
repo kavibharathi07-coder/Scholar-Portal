@@ -10,9 +10,6 @@ from app.services.student_service import (
     get_student_dashboard_data,
     fetch_student_profile,
     update_student_profile,
-    fetch_student_tasks,
-    submit_student_task,
-    fetch_student_progress,
 )
 
 

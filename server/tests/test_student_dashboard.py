@@ -1,7 +1,8 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import jwt
 from fastapi import FastAPI
@@ -17,8 +18,10 @@ from app.api.v1.endpoints.student_dashboard import (
 )
 from app.db.session import Base, get_db
 from app.models.User import User
+from app.models.mentor import Mentor
 from app.models.student import Student
-from app.models.weekly_submission import WeeklySubmission
+from app.models.student_mentor import StudentMentor
+from app.models.student_submission import StudentSubmission
 from app.services import student_service
 
 
@@ -46,13 +49,6 @@ class StudentDashboardEndpointTests(unittest.TestCase):
             year=3,
         )
         self.db.add(self.student_record)
-        self.db.flush()
-        self.task = WeeklySubmission(
-            student_id=self.student_record.id,
-            week_number=1,
-            year=2026,
-        )
-        self.db.add(self.task)
         self.db.commit()
         self.user_id = user.id
 
@@ -77,8 +73,15 @@ class StudentDashboardEndpointTests(unittest.TestCase):
         self.original_upload_directory = student_service.UPLOAD_DIRECTORY
         self.temp_upload_directory = tempfile.TemporaryDirectory()
         student_service.UPLOAD_DIRECTORY = Path(self.temp_upload_directory.name)
+        self.current_day_patcher = patch.object(
+            student_service,
+            "_current_local_date",
+            return_value=date(2026, 11, 25),
+        )
+        self.current_day_patcher.start()
 
     def tearDown(self):
+        self.current_day_patcher.stop()
         self.client.close()
         student_service.UPLOAD_DIRECTORY = self.original_upload_directory
         self.temp_upload_directory.cleanup()
@@ -86,58 +89,53 @@ class StudentDashboardEndpointTests(unittest.TestCase):
         Base.metadata.drop_all(self.engine)
         self.engine.dispose()
 
-    def test_dashboard_tasks_profile_and_progress_use_database_records(self):
-        dashboard = self.client.get("/api/v1/student/dashboard")
-        tasks = self.client.get("/api/v1/student/tasks")
-        profile = self.client.get("/api/v1/student/profile")
-        progress = self.client.get("/api/v1/student/progress")
+    def _add_submission(self, submission_date: date) -> StudentSubmission:
+        submission = StudentSubmission(
+            student_id=self.student_record.id,
+            submission_date=submission_date,
+            title=f"Work for {submission_date}",
+            description="Completed work",
+            proof_filename="proof.pdf",
+            proof_storage_name=f"{submission_date}.pdf",
+        )
+        self.db.add(submission)
+        self.db.commit()
+        return submission
 
-        self.assertEqual(dashboard.status_code, 200)
-        self.assertEqual(dashboard.json()["data"]["stats"]["pending_tasks"], 1)
-        self.assertEqual(tasks.status_code, 200)
-        self.assertEqual(tasks.json()["data"][0]["status"], "ASSIGNED")
-        self.assertEqual(profile.status_code, 200)
-        self.assertEqual(profile.json()["data"]["email"], "student@rajalakshmi.edu.in")
-        self.assertEqual(progress.status_code, 200)
-        self.assertEqual(progress.json()["data"]["total_tasks"], 1)
-
-    def test_dashboard_requires_authenticated_student_cookie(self):
-        self.client.cookies.clear()
+    def test_dashboard_returns_weekdays_through_today_and_progress(self):
+        self._add_submission(date(2026, 11, 23))
 
         response = self.client.get("/api/v1/student/dashboard")
-
-        self.assertEqual(response.status_code, 401)
-
-    def test_profile_returns_user_data_when_student_record_is_missing(self):
-        user = User(
-            name="Profile Only Student",
-            email="profile-only@rajalakshmi.edu.in",
-            password_hash="unused",
-            role="student",
-        )
-        self.db.add(user)
-        self.db.commit()
-
-        token = jwt.encode(
-            {
-                "sub": str(user.id),
-                "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
-            },
-            settings.SECRET_KEY,
-            algorithm=settings.ALGORITHM,
-        )
-        self.client.cookies.set("access_token", token)
-
-        response = self.client.get("/api/v1/student/profile")
+        data = response.json()["data"]
+        current_week = data["current_week"]
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["data"]["id"], user.id)
-        self.assertEqual(response.json()["data"]["name"], user.name)
-        self.assertIsNone(response.json()["data"]["department"])
-        self.assertIsNone(response.json()["data"]["year"])
-        self.assertIsNone(response.json()["data"]["mentor"])
+        self.assertEqual(current_week["week_start"], "2026-11-23")
+        self.assertEqual(current_week["week_end"], "2026-11-27")
+        self.assertEqual(current_week["as_of_date"], "2026-11-25")
+        self.assertEqual(current_week["progress"]["completed_days"], 1)
+        self.assertEqual(current_week["progress"]["elapsed_days"], 3)
+        self.assertEqual(
+            [day["status"] for day in current_week["days"]],
+            ["submitted", "missed", "open"],
+        )
 
-    def test_profile_patch_persists_supported_fields(self):
+    def test_task_progress_and_legacy_routes_are_removed(self):
+        tasks = self.client.get("/api/v1/student/tasks")
+        progress = self.client.get("/api/v1/student/progress")
+        legacy_proof = self.client.get(
+            "/api/v1/student/legacy-submissions/1/proof"
+        )
+
+        self.assertEqual(tasks.status_code, 404)
+        self.assertEqual(progress.status_code, 404)
+        self.assertEqual(legacy_proof.status_code, 404)
+
+    def test_profile_remains_available_and_patch_persists_supported_fields(self):
+        profile = self.client.get("/api/v1/student/profile")
+        self.assertEqual(profile.status_code, 200)
+        self.assertEqual(profile.json()["data"]["email"], "student@rajalakshmi.edu.in")
+
         response = self.client.patch(
             "/api/v1/student/profile",
             json={"name": "Updated Student", "department": "Engineering", "year": 4},
@@ -148,40 +146,206 @@ class StudentDashboardEndpointTests(unittest.TestCase):
         self.assertEqual(response.json()["data"]["department"], "Engineering")
         self.assertEqual(self.db.get(User, self.user_id).name, "Updated Student")
 
-    def test_submission_is_saved_and_missing_task_remains_404(self):
+    def test_daily_submission_is_saved_and_locks_that_date(self):
+        payload = {
+            "title": "Wednesday progress",
+            "description": "Completed the assigned work.",
+        }
+        files = {"file": ("proof.pdf", b"pdf content", "application/pdf")}
+
         response = self.client.post(
-            f"/api/v1/student/tasks/{self.task.id}/submissions",
-            data={"comment": "Work completed"},
-            files={"file": ("work.pdf", b"pdf content", "application/pdf")},
+            "/api/v1/student/submissions",
+            data=payload,
+            files=files,
         )
 
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()["data"]["status"], "SUBMITTED")
+        data = response.json()["data"]
+        self.assertEqual(data["submission_date"], "2026-11-25")
+        self.assertEqual(data["title"], payload["title"])
+        self.assertEqual(data["proof_filename"], "proof.pdf")
         self.assertEqual(len(list(Path(self.temp_upload_directory.name).iterdir())), 1)
-        tasks = self.client.get("/api/v1/student/tasks")
-        self.assertEqual(tasks.json()["data"][0]["status"], "SUBMITTED")
 
-        missing_task = self.client.post(
-            "/api/v1/student/tasks/99999/submissions",
-            data={"comment": "Work completed"},
-            files={"file": ("work.pdf", b"pdf content", "application/pdf")},
+        duplicate = self.client.post(
+            "/api/v1/student/submissions",
+            data=payload,
+            files=files,
         )
-        self.assertEqual(missing_task.status_code, 404)
+        self.assertEqual(duplicate.status_code, 409)
 
-    def test_submission_rejects_oversized_file(self):
+        dashboard = self.client.get("/api/v1/student/dashboard").json()["data"]
+        self.assertEqual(dashboard["current_week"]["days"][2]["status"], "submitted")
+
+    def test_daily_submission_records_the_current_mentor(self):
+        mentor_user = User(
+            name="Assigned Mentor",
+            email="mentor@rajalakshmi.edu.in",
+            password_hash="unused",
+            role="mentor",
+        )
+        self.db.add(mentor_user)
+        self.db.flush()
+        mentor = Mentor(user_id=mentor_user.id, designation="Professor")
+        self.db.add(mentor)
+        self.db.flush()
+        self.db.add(
+            StudentMentor(
+                student_id=self.student_record.id,
+                mentor_id=mentor.id,
+            )
+        )
+        self.db.commit()
+
         response = self.client.post(
-            f"/api/v1/student/tasks/{self.task.id}/submissions",
-            data={"comment": "Work completed"},
+            "/api/v1/student/submissions",
+            data={"title": "Wednesday work", "description": "Work details"},
+            files={"file": ("proof.pdf", b"pdf content", "application/pdf")},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["data"]["mentor"], "Assigned Mentor")
+
+    def test_history_returns_week_summary_filtered_by_month_year_and_week(self):
+        self._add_submission(date(2026, 11, 23))
+        self._add_submission(date(2026, 11, 24))
+        with patch.object(
+            student_service,
+            "_current_local_date",
+            return_value=date(2026, 11, 29),
+        ):
+            history = self.client.get(
+                "/api/v1/student/history?year=2026&month=11"
+            )
+            one_week = self.client.get(
+                "/api/v1/student/history?year=2026&month=11&week=48"
+            )
+            unavailable_week = self.client.get(
+                "/api/v1/student/history?year=2026&month=11&week=47"
+            )
+
+        self.assertEqual(history.status_code, 200)
+        data = history.json()["data"]
+        self.assertEqual(data["year"], 2026)
+        self.assertEqual(data["month"], 11)
+        self.assertEqual(len(data["weeks"]), 1)
+        self.assertEqual(
+            data["weeks"][0],
+            {
+                "week": 48,
+                "week_start": "2026-11-23",
+                "week_end": "2026-11-27",
+                "assigned_days": 5,
+                "completed_days": 2,
+                "missed_days": 3,
+            },
+        )
+        self.assertEqual(one_week.status_code, 200)
+        self.assertEqual(len(one_week.json()["data"]["weeks"]), 1)
+        self.assertEqual(unavailable_week.status_code, 404)
+        self.assertEqual(
+            unavailable_week.json()["detail"],
+            "History is not available for the requested period.",
+        )
+
+    def test_history_excludes_current_incomplete_week_and_returns_unavailable(self):
+        self._add_submission(date(2026, 11, 23))
+
+        response = self.client.get(
+            "/api/v1/student/history?year=2026&month=11&week=48"
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_history_requires_month_and_year(self):
+        response = self.client.get("/api/v1/student/history")
+
+        self.assertEqual(response.status_code, 422)
+
+    def test_proof_download_returns_pdf_and_enforces_ownership(self):
+        submission = self._add_submission(date(2026, 11, 23))
+        proof_path = Path(self.temp_upload_directory.name) / "2026-11-23.pdf"
+        proof_path.write_bytes(b"pdf proof")
+
+        response = self.client.get(
+            f"/api/v1/student/submissions/{submission.id}/proof"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"pdf proof")
+        self.assertIn("application/pdf", response.headers["content-type"])
+
+        other_user = User(
+            name="Other Student",
+            email="other@rajalakshmi.edu.in",
+            password_hash="unused",
+            role="student",
+        )
+        self.db.add(other_user)
+        self.db.flush()
+        other_student = Student(
+            user_id=other_user.id,
+            department="Engineering",
+            year=2,
+        )
+        self.db.add(other_student)
+        self.db.flush()
+        other_submission = StudentSubmission(
+            student_id=other_student.id,
+            submission_date=date(2026, 11, 24),
+            title="Other work",
+            description="Other student's work",
+            proof_filename="other.pdf",
+            proof_storage_name="other.pdf",
+        )
+        self.db.add(other_submission)
+        self.db.commit()
+
+        another_students_proof = self.client.get(
+            f"/api/v1/student/submissions/{other_submission.id}/proof"
+        )
+        self.assertEqual(another_students_proof.status_code, 404)
+
+    def test_submission_rejects_non_pdf_and_oversized_proofs(self):
+        non_pdf = self.client.post(
+            "/api/v1/student/submissions",
+            data={"title": "Work", "description": "Details"},
+            files={"file": ("proof.txt", b"content", "text/plain")},
+        )
+        oversized = self.client.post(
+            "/api/v1/student/submissions",
+            data={"title": "Work", "description": "Details"},
             files={
                 "file": (
-                    "work.pdf",
+                    "proof.pdf",
                     b"x" * (MAX_SUBMISSION_FILE_BYTES + 1),
                     "application/pdf",
                 )
             },
         )
 
-        self.assertEqual(response.status_code, 413)
+        self.assertEqual(non_pdf.status_code, 400)
+        self.assertEqual(oversized.status_code, 413)
+
+    def test_weekend_submissions_are_closed(self):
+        with patch.object(
+            student_service,
+            "_current_local_date",
+            return_value=date(2026, 11, 28),
+        ):
+            response = self.client.post(
+                "/api/v1/student/submissions",
+                data={"title": "Work", "description": "Details"},
+                files={"file": ("proof.pdf", b"content", "application/pdf")},
+            )
+
+        self.assertEqual(response.status_code, 409)
+
+    def test_student_dashboard_requires_authenticated_cookie(self):
+        self.client.cookies.clear()
+
+        response = self.client.get("/api/v1/student/dashboard")
+
+        self.assertEqual(response.status_code, 401)
 
 
 if __name__ == "__main__":

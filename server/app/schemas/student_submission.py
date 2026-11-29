@@ -1,20 +1,20 @@
-from enum import Enum
-from pydantic import BaseModel, ConfigDict, Field
+from datetime import date, datetime
+
+from pydantic import BaseModel, Field
 
 
-class SubmissionStatus(str, Enum):
-    SUBMITTED = "SUBMITTED"
+class StudentSubmissionData(BaseModel):
+    id: int = Field(..., gt=0)
+    submission_date: date
+    title: str
+    description: str
+    proof_filename: str
+    proof_url: str
+    submitted_at: datetime
+    mentor: str | None = None
 
 
-class TaskSubmissionData(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    submission_id: int = Field(..., gt=0)
-    task_id: int = Field(..., gt=0)
-    status: SubmissionStatus = SubmissionStatus.SUBMITTED
-
-
-class TaskSubmissionResponse(BaseModel):
+class StudentSubmissionResponse(BaseModel):
     success: bool = True
-    message: str = "Task submitted successfully"
-    data: TaskSubmissionData
+    message: str = "Daily work submitted successfully."
+    data: StudentSubmissionData

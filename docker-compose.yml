@@ -41,8 +41,10 @@ services:
     restart: unless-stopped
     ports:
       - "${API_PORT:-8000}:8000"
+    volumes:
+      - student_uploads:/app/uploads/student_submissions
     environment:
-      DATABASE_URI: ${DATABASE_URI:-postgresql+psycopg://postgres:postgres@postgres:5432/scholar_db}
+      DATABASE_URI: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-scholar_db}
       # REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       ENVIRONMENT: ${ENVIRONMENT:-docker}
       DEBUG: ${DEBUG:-false}
@@ -51,7 +53,7 @@ services:
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-kamlesh.a2007@gmail.com}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-sycv ornc togx xngq}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-kamlesh.a2007@gmail.com}
     depends_on:
       postgres:
@@ -62,3 +64,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  student_uploads:

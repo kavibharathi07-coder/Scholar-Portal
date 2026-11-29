@@ -51,8 +51,8 @@ class Student(Base):
         cascade="all, delete-orphan"
     )
 
-    submissions = relationship(
-        "WeeklySubmission",
+    daily_submissions = relationship(
+        "StudentSubmission",
         back_populates="student",
         cascade="all, delete-orphan"
     )
