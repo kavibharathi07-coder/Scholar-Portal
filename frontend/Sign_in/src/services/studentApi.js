@@ -53,7 +53,7 @@ export const updateStudentProfile = (updates) =>
 export const createStudentSubmission = ({ title, description, file }) => {
   const formData = new FormData();
   formData.append("title", title);
-  formData.append("description", description);
+  formData.append("description", description || "");
   formData.append("file", file);
 
   return studentApiRequest("/student/submissions", {
@@ -62,21 +62,32 @@ export const createStudentSubmission = ({ title, description, file }) => {
   });
 };
 
-export const getStudentHistory = ({ page = 1, limit = 50 } = {}) => {
-  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
-  return studentApiRequest(`/student/history?${params.toString()}`);
+export const getStudentHistory = ({ year, month, week } = {}) => {
+  const params = new URLSearchParams();
+  if (year !== undefined) params.set("year", String(year));
+  if (month !== undefined) params.set("month", String(month));
+  if (week !== undefined) params.set("week", String(week));
+
+  const query = params.toString();
+  return studentApiRequest(`/student/history${query ? `?${query}` : ""}`);
 };
 
-export const downloadStudentProof = async (proofUrl) => {
-  const apiOrigin = new URL(STUDENT_API_BASE_URL, window.location.origin).origin;
-  const url = new URL(proofUrl, apiOrigin);
-  if (url.origin !== apiOrigin) {
-    throw new Error("Proof links must use the configured API origin.");
-  }
+export const downloadStudentProof = async (submissionId) => {
+  const response = await fetch(
+    `${STUDENT_API_BASE_URL}/student/submissions/${submissionId}/proof`,
+    { credentials: "include" }
+  );
 
-  const response = await fetch(url, { credentials: "include" });
   if (!response.ok) {
-    const error = new Error(`Could not download proof (${response.status}).`);
+    let message = `Could not download proof (${response.status}).`;
+    try {
+      const body = await response.json();
+      message = body?.detail || body?.error || message;
+    } catch {
+      // Keep the response status message if the server is not JSON.
+    }
+
+    const error = new Error(message);
     error.status = response.status;
     throw error;
   }
