@@ -57,15 +57,15 @@ const paginationLinkVariants = ({
   size = "icon",
 }) => {
   return cn(
-    "inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium transition-colors",
-    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+    "inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded-lg border border-slate-300 text-sm font-semibold transition-all",
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2",
     "disabled:pointer-events-none disabled:opacity-50",
     size === "default"
       ? "h-9 px-4"
       : "h-9 w-9",
     isActive
-      ? "bg-indigo-600 text-white hover:bg-indigo-700"
-      : "hover:bg-slate-100 text-slate-700"
+      ? "border-white bg-white text-black shadow-[0_3px_0_rgba(148,163,184,0.35)] hover:bg-slate-200"
+      : "border-slate-700 bg-[#1A1A1A] text-slate-300 hover:-translate-y-0.5 hover:border-slate-500 hover:bg-[#242424]"
   );
 };
 

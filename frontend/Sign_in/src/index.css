@@ -1,1 +1,58 @@
 @import "tailwindcss";
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+:root {
+  --app-white: #ffffff;
+  --app-light-grey: #f1f3f5;
+  --app-black: #111111;
+  --dashboard-red-border: #fecaca;
+}
+
+body,
+#root {
+  color: var(--app-black) !important;
+}
+
+input,
+select,
+textarea {
+  background: var(--app-white) !important;
+  color: var(--app-black) !important;
+}
+
+/* Dashboard containers keep their component-defined violet borders. */
+.student-dashboard [class*="border-slate"] {
+  border-color: transparent !important;
+}
+
+.student-dashboard [class*="border-red"] {
+  border-color: var(--dashboard-red-border) !important;
+}
+
+/* Strong purple/pink backgrounds use white text throughout. */
+.student-dashboard [class*="bg-violet-600"],
+.student-dashboard [class*="bg-violet-700"],
+.student-dashboard [class*="bg-violet-800"],
+.student-dashboard [class*="bg-violet-900"],
+.student-dashboard [class*="bg-fuchsia-500"],
+.student-dashboard [class*="bg-fuchsia-600"],
+.student-dashboard [class*="bg-fuchsia-700"] {
+  color: #ffffff !important;
+}
+
+.student-dashboard [class*="bg-violet-600"] *,
+.student-dashboard [class*="bg-violet-700"] *,
+.student-dashboard [class*="bg-violet-800"] *,
+.student-dashboard [class*="bg-violet-900"] *,
+.student-dashboard [class*="bg-fuchsia-500"] *,
+.student-dashboard [class*="bg-fuchsia-600"] *,
+.student-dashboard [class*="bg-fuchsia-700"] * {
+  color: #ffffff !important;
+}
+

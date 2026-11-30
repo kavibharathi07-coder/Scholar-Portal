@@ -1,23 +1,60 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { logoutUser } from "../services/authService";
+
 import {
+  createStudentSubmission,
+  downloadStudentProof,
   getStudentDashboard,
+  getStudentHistory,
   getStudentProfile,
-  getStudentProgress,
-  getStudentTasks,
-  submitStudentTask,
   updateStudentProfile,
 } from "../services/studentApi";
 
 import {
-  ChevronRight,
-  CreditCard,
+  CalendarDays,
+  ChevronDown,
   FileText,
+  ListChecks,
   LogOut,
-  Settings,
+  Paperclip,
+  Plus,
   User,
 } from "lucide-react";
+
+// shadcn/ui components
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Separator } from "@/components/ui/separator";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 import {
   Pagination,
@@ -27,10 +64,10 @@ import {
   PaginationLink,
   PaginationNext,
   PaginationPrevious,
-} from "/src/components/ui/pagination";
+} from "@/components/ui/pagination";
 
 // ==================================================
-// WEEKDAYS
+// CONSTANTS
 // ==================================================
 
 const WEEKDAYS = [
@@ -41,48 +78,25 @@ const WEEKDAYS = [
   "Friday",
 ];
 
-// ==================================================
-// WEEKDAY HELPERS
-// ==================================================
+const DAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
 
-const getCurrentWeekday = () => {
-  const dayNames = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-  ];
+const TASKS_PER_PAGE = 3;
 
-  const today = dayNames[new Date().getDay()];
+// Fixed sizes keep the schedule card the same height
+const TASK_ROW_HEIGHT = 84;
+const TASK_GAP = 12;
 
-  return WEEKDAYS.includes(today) ? today : "Monday";
-};
-
-const isPastDay = (dayName) => {
-  const todayName = getCurrentWeekday();
-
-  const currentIndex = WEEKDAYS.indexOf(todayName);
-  const targetIndex = WEEKDAYS.indexOf(dayName);
-
-  const currentDayIndexInWeek = new Date().getDay();
-
-  // Weekend
-  if (
-    currentDayIndexInWeek === 0 ||
-    currentDayIndexInWeek === 6
-  ) {
-    return true;
-  }
-
-  return targetIndex < currentIndex;
-};
-
-// ==================================================
-// INITIAL TASKS
-// ==================================================
+const TASK_LIST_HEIGHT =
+  TASKS_PER_PAGE * TASK_ROW_HEIGHT +
+  (TASKS_PER_PAGE - 1) * TASK_GAP;
 
 const INITIAL_TASKS = {
   Monday: [],
@@ -92,40 +106,94 @@ const INITIAL_TASKS = {
   Friday: [],
 };
 
+const ALLOWED_EXTENSIONS = [".pdf"];
+
+const CLOSED_CONFIRM = {
+  isOpen: false,
+  taskId: null,
+  actionType: null,
+  pendingFile: null,
+};
+
+// ==================================================
+// HELPERS
+// ==================================================
+
+const getCurrentWeekday = () => {
+  const today = DAY_NAMES[new Date().getDay()];
+  return WEEKDAYS.includes(today) ? today : "Monday";
+};
+
+const getDefaultAvatar = (name, email) => {
+  const displayName =
+    name?.trim() || email?.split("@")[0] || "Student";
+
+  return `https://ui-avatars.com/api/?name=${encodeURIComponent(
+    displayName
+  )}&background=eadfff&color=6534a2&size=128&bold=true`;
+};
+
+const getInitials = (name) =>
+  (name || "S")
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join("");
+
+// ==================================================
+// REUSABLE UI COMPONENTS
+// ==================================================
+
+const Pill = ({ className = "", children }) => (
+  <span
+    className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${className}`}
+  >
+    {children}
+  </span>
+);
+
+const ProgressBar = ({ value }) => (
+  <div className="h-2 w-full overflow-hidden rounded-full bg-violet-100">
+    <div
+      className="h-2 rounded-full bg-gradient-to-r from-violet-600 to-fuchsia-500 transition-all duration-300"
+      style={{ width: `${value}%` }}
+    />
+  </div>
+);
+
+const statusStyles = {
+  APPROVED: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  SUBMITTED: "border-blue-200 bg-blue-50 text-blue-700",
+  PROOF_UPLOADED: "border-violet-200 bg-violet-50 text-violet-700",
+  PENDING: "border-amber-200 bg-amber-50 text-amber-700",
+};
+
+const statusLabel = {
+  APPROVED: "Completed",
+  SUBMITTED: "Submitted",
+  PROOF_UPLOADED: "Proof added",
+  PENDING: "Pending",
+};
+
 // ==================================================
 // STUDENT DASHBOARD
 // ==================================================
 
 export default function StudentDashboard() {
   const navigate = useNavigate();
+  const objectUrlsRef = useRef([]);
 
-  // ==================================================
-  // TASK STATES
-  // ==================================================
+  // ---------- task state ----------
 
-  const [selectedDay, setSelectedDay] =
-    useState(getCurrentWeekday());
+  const [selectedDay, setSelectedDay] = useState(getCurrentWeekday());
+  const [tasks, setTasks] = useState(INITIAL_TASKS);
+  const [newTaskTitle, setNewTaskTitle] = useState("");
+  const [newTaskDescription, setNewTaskDescription] = useState("");
+  const [newTaskFile, setNewTaskFile] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
 
-  const [tasks, setTasks] =
-    useState(INITIAL_TASKS);
-
-  const [newTaskTitle, setNewTaskTitle] =
-    useState("");
-
-  // ==================================================
-  // PAGINATION
-  // ==================================================
-
-  const [currentPage, setCurrentPage] =
-    useState(1);
-
-  const TASKS_PER_PAGE = 3;
-
-  // ==================================================
-  // PROFILE STATES
-  // ==================================================
-
-  const [isOpen, setIsOpen] = useState(false);
+  // ---------- profile state ----------
 
   const [profile, setProfile] = useState({
     name: "Student",
@@ -133,8 +201,6 @@ export default function StudentDashboard() {
     department: "",
     year: "",
     mentor: "",
-    avatar:
-      "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=200&q=80",
   });
 
   const [profileEdit, setProfileEdit] = useState({
@@ -144,131 +210,134 @@ export default function StudentDashboard() {
     year: "",
   });
 
+  // ---------- dashboard data ----------
+
   const [dashboardStats, setDashboardStats] = useState(null);
+  const [historyWeeks, setHistoryWeeks] = useState([]);
   const [progressData, setProgressData] = useState(null);
   const [recentTasks, setRecentTasks] = useState([]);
   const [recentActivity, setRecentActivity] = useState([]);
-  const [loadError, setLoadError] = useState("");
+  const [isSubmittingConfirm, setIsSubmittingConfirm] = useState(false);
 
-  // ==================================================
-  // CONFIRMATION MODAL
-  // ==================================================
+  // ---------- confirmation modal ----------
 
-  const [confirmModal, setConfirmModal] =
-    useState({
-      isOpen: false,
-      taskId: null,
-      actionType: null,
-      pendingFile: null,
-    });
+  const [confirmModal, setConfirmModal] = useState(CLOSED_CONFIRM);
 
-  // ==================================================
-  // CURRENT DAY DATA
-  // ==================================================
+  // ---------- derived values ----------
 
-  const isSelectedDayPast =
-    isPastDay(selectedDay);
+  const currentDayTasks = tasks[selectedDay] || [];
 
-  const currentDayTasks =
-    tasks[selectedDay] || [];
-
-  // ==================================================
-  // PAGINATION DATA
-  // ==================================================
-
-  const totalPages = Math.ceil(
-    currentDayTasks.length / TASKS_PER_PAGE
+  const totalPages = Math.max(
+    1,
+    Math.ceil(currentDayTasks.length / TASKS_PER_PAGE)
   );
 
-  const startIndex =
-    (currentPage - 1) * TASKS_PER_PAGE;
+  const safePage = Math.min(currentPage, totalPages);
 
-  const paginatedTasks =
-    currentDayTasks.slice(
-      startIndex,
-      startIndex + TASKS_PER_PAGE
-    );
+  const startIndex = (safePage - 1) * TASKS_PER_PAGE;
 
-  // ==================================================
-  // PROGRESS
-  // ==================================================
+  const paginatedTasks = currentDayTasks.slice(
+    startIndex,
+    startIndex + TASKS_PER_PAGE
+  );
 
-  const completedCount =
-    currentDayTasks.filter(
-      (task) => task.completed
-    ).length;
+  const completedCount = currentDayTasks.filter(
+    (task) => task.completed
+  ).length;
 
-  const progressPercent =
-    currentDayTasks.length
-      ? Math.round(
-          (completedCount /
-            currentDayTasks.length) *
-            100
-        )
-      : 0;
+  const progressPercent = currentDayTasks.length
+    ? Math.round((completedCount / currentDayTasks.length) * 100)
+    : 0;
+
+  const avatarUrl = getDefaultAvatar(profile.name, profile.email);
 
   // ==================================================
-  // ADD TASK
+  // ACTIONS
   // ==================================================
 
-  const handleAddTask = (event) => {
+  const handleAssignTask = async (event) => {
     event.preventDefault();
 
-    if (!newTaskTitle.trim() || isSelectedDayPast) {
+    const title = newTaskTitle.trim();
+    const description = newTaskDescription.trim();
+
+    if (!title) {
+      alert("Please enter a submission title.");
       return;
     }
 
-    alert("Tasks can only be created by the mentor. This dashboard is ready to submit assigned tasks.");
-    setNewTaskTitle("");
-  };
+    if (!newTaskFile) {
+      alert("Please select a PDF proof file.");
+      return;
+    }
 
-  // ==================================================
-  // CHECKBOX CONFIRMATION
-  // ==================================================
+    setIsSubmittingConfirm(true);
+
+    try {
+      await createStudentSubmission({
+        title,
+        description,
+        file: newTaskFile,
+      });
+
+      setNewTaskTitle("");
+      setNewTaskDescription("");
+      setNewTaskFile(null);
+      setCurrentPage(1);
+      await refreshStudentData();
+    } catch (error) {
+      alert(error.message || "Could not submit today's work.");
+    } finally {
+      setIsSubmittingConfirm(false);
+    }
+  };
 
   const triggerToggleConfirm = (task) => {
-    if (task.locked || isSelectedDayPast) return;
-    alert("Use Upload Proof to submit this task.");
+    if (task.locked || task.completed) return;
+
+    if (!task.proofName) {
+      alert("Upload proof before submitting this task.");
+      return;
+    }
+
+    setConfirmModal({
+      isOpen: true,
+      taskId: task.id,
+      actionType: "SUBMIT",
+      pendingFile: null,
+    });
   };
 
-  // ==================================================
-  // FILE UPLOAD CONFIRMATION
-  // ==================================================
+  const triggerFileUploadConfirm = (taskId, event) => {
+    const file = event.target.files?.[0];
 
-  const triggerFileUploadConfirm = (
-    taskId,
-    event
-  ) => {
-    if (isSelectedDayPast) {
-      return;
-    }
+    if (!file) return;
 
-    const file = event.target.files[0];
+    const lowerName = file.name.toLowerCase();
 
-    if (!file) {
-      return;
-    }
+    const extension = lowerName.includes(".")
+      ? lowerName.slice(lowerName.lastIndexOf("."))
+      : "";
 
-    const allowedExtensions = [".pdf", ".zip", ".doc", ".docx", ".txt", ".png", ".jpg", ".jpeg"];
-    const extension = file.name.toLowerCase().slice(file.name.toLowerCase().lastIndexOf("."));
-
-    if (!allowedExtensions.includes(extension)) {
+    if (!ALLOWED_EXTENSIONS.includes(extension)) {
       alert(
         "Please upload PDF, ZIP, DOC, DOCX, TXT, PNG, JPG, or JPEG only."
       );
+
       event.target.value = "";
       return;
     }
 
     if (file.size > 10 * 1024 * 1024) {
       alert("The uploaded file must be 10 MB or smaller.");
+
       event.target.value = "";
       return;
     }
 
     setConfirmModal({
       isOpen: true,
-      taskId: taskId,
+      taskId,
       actionType: "UPLOAD",
       pendingFile: file,
     });
@@ -276,42 +345,53 @@ export default function StudentDashboard() {
     event.target.value = "";
   };
 
-  // ==================================================
-  // CONFIRM ACTION
-  // ==================================================
-
   const handleConfirmAction = async () => {
     const { taskId, actionType, pendingFile } = confirmModal;
 
-    if (actionType === "UPLOAD" && pendingFile) {
-      try {
-        await submitStudentTask({
-          taskId,
-          comment: "Proof submitted from the Student Dashboard",
+    if (!taskId || !actionType) return;
+
+    setIsSubmittingConfirm(true);
+
+    try {
+      if (actionType === "UPLOAD" && pendingFile) {
+        const task = Object.values(tasks)
+          .flat()
+          .find((item) => item.id === taskId);
+
+        await createStudentSubmission({
+          title: task?.title || `${selectedDay} submission`,
+          description: task?.description || "",
           file: pendingFile,
         });
+
         await refreshStudentData();
-      } catch (error) {
-        const message = error.message || "Could not submit proof.";
-        setLoadError(message);
-        alert(message);
+      } else if (actionType === "SUBMIT") {
+        setTasks((previous) => {
+          const updated = {};
+
+          WEEKDAYS.forEach((day) => {
+            updated[day] = (previous[day] || []).map((task) =>
+              task.id === taskId
+                ? {
+                    ...task,
+                    completed: true,
+                    locked: true,
+                    status: "SUBMITTED",
+                  }
+                : task
+            );
+          });
+
+          return updated;
+        });
       }
+
+      setConfirmModal(CLOSED_CONFIRM);
+    } catch (error) {
+      alert(error.message || "Could not submit today's work.");
+    } finally {
+      setIsSubmittingConfirm(false);
     }
-
-    setConfirmModal({
-      isOpen: false,
-      taskId: null,
-      actionType: null,
-      pendingFile: null,
-    });
-  };
-
-  // ==================================================
-  // CLOSE PROFILE DROPDOWN
-  // ==================================================
-
-  const closeProfileDropdown = () => {
-    setIsOpen(false);
   };
 
   const openProfileEditor = () => {
@@ -321,25 +401,38 @@ export default function StudentDashboard() {
       department: profile.department,
       year: profile.year === "" ? "" : String(profile.year),
     });
-    setIsOpen(false);
   };
 
   const handleProfileUpdate = async (event) => {
     event.preventDefault();
 
+    const parsedYear =
+      profileEdit.year === ""
+        ? undefined
+        : Number(profileEdit.year);
+
+    if (parsedYear !== undefined && Number.isNaN(parsedYear)) {
+      alert("Please enter a valid numeric year.");
+      return;
+    }
+
     const updates = {
       name: profileEdit.name.trim(),
       department: profileEdit.department.trim(),
-      year: profileEdit.year === "" ? undefined : Number(profileEdit.year),
+      year: parsedYear,
     };
 
     const supportedUpdates = Object.fromEntries(
-      Object.entries(updates).filter(([, value]) => value !== undefined)
+      Object.entries(updates).filter(
+        ([, value]) => value !== undefined
+      )
     );
 
     try {
       const response = await updateStudentProfile(supportedUpdates);
+
       const updated = response.data;
+
       setProfile((previous) => ({
         ...previous,
         name: updated.name,
@@ -348,38 +441,34 @@ export default function StudentDashboard() {
         year: updated.year ?? "",
         mentor: updated.mentor || "",
       }));
-      setProfileEdit((previous) => ({ ...previous, isOpen: false }));
+
+      setProfileEdit((previous) => ({
+        ...previous,
+        isOpen: false,
+      }));
+
       await refreshStudentData();
     } catch (error) {
       alert(error.message || "Could not update profile.");
     }
   };
 
-  // ==================================================
-  // SIGN OUT
-  // ==================================================
-
   const handleSignOut = async () => {
-    setIsOpen(false);
-
     try {
       await logoutUser();
     } catch {
-      // Redirect even if the cookie has already expired or the server is unreachable.
+      // Redirect even if the cookie expired or server is unreachable.
     } finally {
       navigate("/", { replace: true });
     }
   };
 
   // ==================================================
-  // PAGE CHANGE
+  // PAGINATION HANDLING
   // ==================================================
 
   const handlePageChange = (page) => {
-    if (
-      page >= 1 &&
-      page <= totalPages
-    ) {
+    if (page >= 1 && page <= totalPages) {
       setCurrentPage(page);
     }
   };
@@ -389,1062 +478,1050 @@ export default function StudentDashboard() {
   // ==================================================
 
   const refreshStudentData = async () => {
-    try {
-      setLoadError("");
-      const [dashboardResult, profileResult, tasksResult, progressResult] =
-        await Promise.all([
-          getStudentDashboard(),
-          getStudentProfile(),
-          getStudentTasks({ limit: 100 }),
-          getStudentProgress(),
-        ]);
+    const now = new Date();
 
-      const profileData = profileResult.data;
+    try {
+      const [dashboardResult, profileResult] = await Promise.all([
+        getStudentDashboard(),
+        getStudentProfile(),
+      ]);
+
+      const dashboardData = dashboardResult.data || {};
+      const profileData = profileResult.data || {};
+
       setProfile((previous) => ({
         ...previous,
-        name: profileData.name,
-        email: profileData.email,
+        name: profileData.name || "Student",
+        email: profileData.email || "",
         department: profileData.department || "",
         year: profileData.year ?? "",
         mentor: profileData.mentor || "",
       }));
-      setDashboardStats(dashboardResult.data.stats);
-      setProgressData(progressResult.data);
-      setRecentTasks(dashboardResult.data.recent_tasks || []);
-      setRecentActivity(dashboardResult.data.recent_activity || []);
 
-      const groupedTasks = {
-        Monday: [],
-        Tuesday: [],
-        Wednesday: [],
-        Thursday: [],
-        Friday: [],
-      };
+      setDashboardStats(
+        dashboardData.stats ||
+        dashboardData.progress ||
+        null
+      );
 
-      for (const apiTask of tasksResult.data || []) {
-        const assignedDate = new Date(`${apiTask.assigned_date}T00:00:00`);
-        const weekday = WEEKDAYS.includes(
-          ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][assignedDate.getDay()]
-        )
-          ? ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][assignedDate.getDay()]
-          : "Monday";
-        const targetDay = WEEKDAYS.includes(weekday) ? weekday : "Monday";
-        const status = String(apiTask.status).toUpperCase();
+      const dailyItems =
+        dashboardData.daily_submissions ||
+        dashboardData.daily_statuses ||
+        dashboardData.days ||
+        dashboardData.submissions ||
+        [];
+
+      const groupedTasks = { ...INITIAL_TASKS };
+
+      dailyItems.forEach((item, index) => {
+        const rawDay = item.day || item.day_name || item.weekday;
+        const date = item.date ? new Date(`${item.date}T00:00:00`) : null;
+        const weekday = rawDay || (date ? DAY_NAMES[date.getDay()] : null);
+        const targetDay = WEEKDAYS.includes(weekday) ? weekday : WEEKDAYS[index];
+
+        if (!targetDay) return;
+
+        const status = String(item.status || "PENDING").toUpperCase();
+        const submissionId = item.submission_id ?? item.id;
 
         groupedTasks[targetDay].push({
-          id: apiTask.task_id,
-          title: apiTask.title,
-          description: apiTask.description,
-          completed: status === "APPROVED",
-          locked: status === "APPROVED" || status === "SUBMITTED",
-          proofName: null,
-          proofType: null,
-          proofUrl: null,
+          id: submissionId ?? `daily-${targetDay}-${index}`,
+          submissionId,
+          title: item.title || `${targetDay} submission`,
+          description: item.description || "",
+          assignedTo: profileData.name || "Student",
+          assignedDay: targetDay,
+          completed: status === "COMPLETED" || status === "APPROVED",
+          locked: Boolean(submissionId),
+          proofName: submissionId ? "PDF proof" : null,
+          proofType: submissionId ? "PDF" : null,
+          proofUrl: submissionId ? String(submissionId) : null,
           status,
         });
-      }
+      });
 
       setTasks(groupedTasks);
-    } catch (error) {
-      setLoadError(error.message || "Could not load student data.");
+
+      try {
+        const historyResult = await getStudentHistory({
+          year: now.getFullYear(),
+          month: now.getMonth() + 1,
+        });
+        setHistoryWeeks(historyResult.data?.weeks || []);
+      } catch (error) {
+        if (error.status !== 404) {
+          setHistoryWeeks([]);
+        }
+      }
+    } catch {
+      // Keep the dashboard usable if the API is unavailable.
     }
   };
 
   useEffect(() => {
     refreshStudentData();
+
+    return () => {
+      objectUrlsRef.current.forEach((url) =>
+        URL.revokeObjectURL(url)
+      );
+
+      objectUrlsRef.current = [];
+    };
   }, []);
+
+  // ==================================================
+  // PAGINATION PAGE LIST
+  // ==================================================
+
+  const getPageList = () => {
+    if (totalPages <= 5) {
+      return Array.from(
+        { length: totalPages },
+        (_, i) => i + 1
+      );
+    }
+
+    if (safePage <= 3) {
+      return [1, 2, 3, 4, "ellipsis", totalPages];
+    }
+
+    if (safePage >= totalPages - 2) {
+      return [
+        1,
+        "ellipsis",
+        totalPages - 3,
+        totalPages - 2,
+        totalPages - 1,
+        totalPages,
+      ];
+    }
+
+    return [
+      1,
+      "ellipsis",
+      safePage - 1,
+      safePage,
+      safePage + 1,
+      "ellipsis",
+      totalPages,
+    ];
+  };
 
   // ==================================================
   // UI
   // ==================================================
 
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 p-4 sm:p-6 md:p-10 font-sans relative">
+  const handleDownloadProof = async (submissionId) => {
+    try {
+      const blob = await downloadStudentProof(submissionId);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `submission-${submissionId}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      alert(error.message || "Could not download the proof.");
+    }
+  };
 
-      <div className="max-w-6xl mx-auto space-y-6">
+  return (
+    <div className="student-dashboard min-h-screen bg-[#f7f6ff] p-4 text-slate-900 sm:p-6 lg:p-10">
+
+      <div className="mx-auto max-w-7xl space-y-8">
 
         {/* ==================================================
             HEADER
         ================================================== */}
 
-        <header className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-
-          {/* LEFT SIDE */}
+        <header className="flex flex-col justify-between gap-5 rounded-[2rem] bg-gradient-to-r from-violet-600 to-fuchsia-500 px-6 py-7 text-white shadow-xl shadow-violet-200/60 sm:flex-row sm:items-center sm:px-10 sm:py-8">
 
           <div>
-            <h1 className="text-2xl font-bold text-slate-900">
+            <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/20 px-4 py-1.5 text-sm font-semibold text-white"><span aria-hidden="true">✧</span> This week</div>
+            <h1 className="text-3xl font-bold tracking-tight text-white sm:text-5xl">
               Student Task Dashboard
             </h1>
 
-            <p className="text-slate-500 text-sm mt-1">
-              Submit proof and confirm your tasks.
-              Past days are automatically locked
-              once the next day begins.
+            <p className="mt-1 text-sm text-white/80 sm:text-lg">
+              Assign tasks, submit proof, and confirm your tasks for all weekdays.
             </p>
           </div>
 
-          {/* RIGHT SIDE */}
+          <div className="flex items-center gap-3">
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            {/* CURRENT DAY */}
 
-            {/* ACTIVE DAY */}
-
-            <div className="flex items-center gap-3 bg-indigo-50 text-indigo-700 px-4 py-2 rounded-xl border border-indigo-100">
-
-              <span className="font-semibold text-sm">
-                Active Day:
-              </span>
-
-              <span className="font-bold">
-                {selectedDay}
-              </span>
-
-              {isSelectedDayPast && (
-                <span className="text-xs bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded">
-                  Locked
-                </span>
-              )}
-
+            <div className="hidden items-center gap-2 rounded-full bg-white/20 px-4 py-3 text-sm font-semibold text-white sm:flex">
+              <CalendarDays className="h-4 w-4 text-violet-600" />
+              {selectedDay}
             </div>
 
-            {/* PROFILE */}
+            {/* PROFILE DROPDOWN */}
 
-            <div className="relative">
-
-              {/* PROFILE BUTTON */}
-
-              <button
-                type="button"
-                onClick={() =>
-                  setIsOpen(
-                    (previous) =>
-                      !previous
-                  )
-                }
-                className="group flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-2.5 pr-4 shadow-sm transition-all duration-200 hover:border-slate-300 hover:bg-slate-50 hover:shadow-md focus:outline-none"
-              >
-
-                {/* USER DETAILS */}
-
-                <div className="hidden sm:block text-right">
-
-                  <div className="text-sm font-semibold leading-tight text-slate-800">
-                    {profile.name}
-                  </div>
-
-                  <div className="text-xs leading-tight text-slate-400">
-                    {profile.email}
-                  </div>
-
-                </div>
-
-                {/* AVATAR */}
-
-                <div className="relative h-10 w-10 rounded-full bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 p-[2px]">
-
-                  <div className="h-full w-full overflow-hidden rounded-full bg-white">
-
-                    <img
-                      src={profile.avatar}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  className="h-auto gap-3 rounded-full border-0 bg-white py-2 pl-2 pr-4 text-violet-700 shadow-none hover:bg-white/90"
+                >
+                  <Avatar className="h-9 w-9 border-0 bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white">
+                    <AvatarImage
+                      src={avatarUrl}
                       alt={profile.name}
-                      className="h-full w-full object-cover"
                     />
 
-                  </div>
+                    <AvatarFallback className="bg-gradient-to-br from-violet-500 to-fuchsia-500 font-semibold text-white">
+                      {getInitials(profile.name)}
+                    </AvatarFallback>
+                  </Avatar>
 
-                </div>
-
-                {/* ARROW */}
-
-                <ChevronRight
-                  className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
-                    isOpen
-                      ? "rotate-90 text-indigo-500"
-                      : ""
-                  }`}
-                />
-
-              </button>
-
-              {/* ==================================================
-                  PROFILE DROPDOWN
-              ================================================== */}
-
-              {isOpen && (
-                <>
-
-                  {/* BACKDROP */}
-
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={
-                      closeProfileDropdown
-                    }
-                  />
-
-                  {/* DROPDOWN */}
-
-                  <div className="absolute right-0 top-full z-50 mt-2 w-72 origin-top-right rounded-2xl border border-slate-200 bg-white/95 p-2 shadow-2xl backdrop-blur-md">
-
-                    {/* PROFILE HEADER */}
-
-                    <div className="rounded-xl bg-slate-50 p-3 mb-2">
-
-                      <div className="flex items-center gap-3">
-
-                        {/* AVATAR */}
-
-                        <div className="h-11 w-11 overflow-hidden rounded-full bg-gradient-to-br from-indigo-500 to-purple-500 p-[2px]">
-
-                          <img
-                            src={profile.avatar}
-                            alt={profile.name}
-                            className="h-full w-full rounded-full object-cover"
-                          />
-
-                        </div>
-
-                        {/* PROFILE INFO */}
-
-                        <div className="min-w-0">
-
-                          <p className="truncate text-sm font-semibold text-slate-900">
-                            {profile.name}
-                          </p>
-
-                          <p className="truncate text-xs text-slate-500">
-                            {profile.email}
-                          </p>
-
-                        </div>
-
-                      </div>
-
+                  <div className="hidden text-left sm:block">
+                    <div className="text-sm font-semibold leading-tight text-black" style={{ color: "#000000" }}>
+                      {profile.name}
                     </div>
 
-                    {/* MENU ITEMS */}
-
-                    <div className="space-y-1">
-
-                      {/* PROFILE */}
-
-                      <button
-                        type="button"
-                        onClick={openProfileEditor}
-                        className="group flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-slate-100"
-                      >
-
-                        <User className="h-4 w-4 text-slate-500" />
-
-                        <span className="flex-1 text-sm font-medium text-slate-700">
-                          Profile
-                        </span>
-
-                        <ChevronRight className="h-4 w-4 text-slate-300" />
-
-                      </button>
-
-                      {/* SUBSCRIPTION */}
-
-                      <button
-                        type="button"
-                        onClick={
-                          closeProfileDropdown
-                        }
-                        className="group flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-slate-100"
-                      >
-
-                        <CreditCard className="h-4 w-4 text-slate-500" />
-
-                        <span className="flex-1 text-sm font-medium text-slate-700">
-                          Subscription
-                        </span>
-
-                        <span className="rounded-md border border-indigo-500/10 bg-indigo-50 px-2 py-1 text-[10px] font-bold text-indigo-600">
-                          STUDENT
-                        </span>
-
-                      </button>
-
-                      {/* SETTINGS */}
-
-                      <button
-                        type="button"
-                        onClick={
-                          closeProfileDropdown
-                        }
-                        className="group flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-slate-100"
-                      >
-
-                        <Settings className="h-4 w-4 text-slate-500" />
-
-                        <span className="flex-1 text-sm font-medium text-slate-700">
-                          Settings
-                        </span>
-
-                        <ChevronRight className="h-4 w-4 text-slate-300" />
-
-                      </button>
-
-                      {/* TERMS */}
-
-                      <button
-                        type="button"
-                        onClick={
-                          closeProfileDropdown
-                        }
-                        className="group flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-slate-100"
-                      >
-
-                        <FileText className="h-4 w-4 text-slate-500" />
-
-                        <span className="flex-1 text-sm font-medium text-slate-700">
-                          Terms & Policies
-                        </span>
-
-                        <ChevronRight className="h-4 w-4 text-slate-300" />
-
-                      </button>
-
+                    <div className="max-w-[130px] truncate text-xs leading-tight text-black" style={{ color: "#000000" }}>
+                      {profile.email}
                     </div>
-
-                    {/* DIVIDER */}
-
-                    <div className="my-2 h-px bg-gradient-to-r from-transparent via-slate-200 to-transparent" />
-
-                    {/* SIGN OUT */}
-
-                    <button
-                      type="button"
-                      onClick={handleSignOut}
-                      className="group flex w-full items-center gap-3 rounded-xl border border-transparent bg-red-50 p-3 text-left transition hover:border-red-200 hover:bg-red-100"
-                    >
-
-                      <LogOut className="h-4 w-4 text-red-500" />
-
-                      <span className="text-sm font-semibold text-red-500">
-                        Sign Out
-                      </span>
-
-                    </button>
-
                   </div>
 
-                </>
-              )}
+                  <ChevronDown className="h-4 w-4 text-violet-600" />
+                </Button>
+              </DropdownMenuTrigger>
 
-            </div>
+              <DropdownMenuContent
+                align="end"
+                className="w-64 rounded-xl border-violet-100 shadow-xl"
+                style={{ color: "#000000" }}
+              >
+                <DropdownMenuLabel className="font-normal">
+                  <p className="truncate text-sm font-semibold text-black" style={{ color: "#000000" }}>
+                    {profile.name}
+                  </p>
+
+                  <p className="truncate text-xs text-black" style={{ color: "#000000" }}>
+                    {profile.email}
+                  </p>
+                </DropdownMenuLabel>
+
+                <DropdownMenuSeparator />
+
+                <DropdownMenuItem
+                  onSelect={openProfileEditor}
+                  className="cursor-pointer text-black focus:bg-violet-50 focus:text-black"
+                  style={{ color: "#000000" }}
+                >
+                  <User className="mr-2 h-4 w-4 text-black" style={{ color: "#000000" }} />
+                  Profile
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  className="cursor-pointer text-black focus:bg-violet-50 focus:text-black"
+                  style={{ color: "#000000" }}
+                >
+                  <FileText className="mr-2 h-4 w-4 text-black" style={{ color: "#000000" }} />
+                  Terms &amp; Conditions
+                </DropdownMenuItem>
+
+                <DropdownMenuSeparator />
+
+                <DropdownMenuItem
+                  onSelect={handleSignOut}
+                  className="cursor-pointer text-black focus:bg-red-50 focus:text-black"
+                  style={{ color: "#000000" }}
+                >
+                  <LogOut className="mr-2 h-4 w-4 text-black" style={{ color: "#000000" }} />
+                  Sign Out
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
           </div>
-
         </header>
 
         {/* ==================================================
-            DASHBOARD GRID
+            MAIN GRID
         ================================================== */}
 
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[325px_minmax(0,1fr)]">
 
           {/* ==================================================
-              WEEKDAY SIDEBAR
+              WEEKDAYS SIDEBAR
           ================================================== */}
 
-          <aside className="lg:col-span-1 bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+          <Card className="self-start rounded-[2rem] border-0 bg-white shadow-xl shadow-violet-100/70 lg:col-span-1">
 
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 px-3 mb-3">
-              Weekdays
-            </h2>
+            <CardHeader className="px-5 pb-2 pt-5">
+              <CardTitle className="text-sm font-bold uppercase tracking-wider text-slate-500">
+                Weekdays
+              </CardTitle>
+            </CardHeader>
 
-            <nav className="space-y-1">
+            <CardContent className="grid grid-cols-5 gap-2 px-4 pb-5 lg:grid-cols-1">
 
               {WEEKDAYS.map((day) => {
+                const dayTasks = tasks[day] || [];
 
-                const dayTasks =
-                  tasks[day] || [];
+                const done = dayTasks.filter(
+                  (task) => task.completed
+                ).length;
 
-                const dayCompleted =
-                  dayTasks.filter(
-                    (task) =>
-                      task.completed
-                  ).length;
-
-                const isSelected =
-                  selectedDay === day;
-
-                const isPast =
-                  isPastDay(day);
+                const isSelected = selectedDay === day;
 
                 return (
-                  <button
+                  <Button
                     key={day}
+                    variant="ghost"
                     onClick={() => {
                       setSelectedDay(day);
-
-                      // Reset pagination
-                      // whenever weekday changes
                       setCurrentPage(1);
                     }}
-                    className={`w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all text-left font-medium text-sm ${
+                    className={`h-auto min-h-[60px] justify-between rounded-full border-0 px-5 py-3 text-base font-semibold transition-all duration-200 ${
                       isSelected
-                        ? "bg-indigo-600 text-white shadow-md shadow-indigo-200"
-                        : isPast
-                        ? "text-slate-400 bg-slate-50 hover:bg-slate-100"
-                        : "text-slate-600 hover:bg-slate-100"
+                        ? "bg-gradient-to-r from-violet-600 to-fuchsia-500 text-white shadow-lg shadow-violet-200 hover:brightness-105 hover:text-white"
+                        : "bg-transparent text-slate-900 hover:bg-violet-50 hover:text-violet-800"
                     }`}
                   >
+                    <span className="lg:hidden">
+                      {day.slice(0, 3)}
+                    </span>
 
-                    <span className="flex items-center gap-2">
-
+                    <span className="hidden lg:inline">
                       {day}
-
-                      {isPast && (
-                        <span
-                          className="text-xs"
-                          title="Day locked"
-                        >
-                          🔒
-                        </span>
-                      )}
-
                     </span>
 
-                    <span
-                      className={`text-xs px-2 py-0.5 rounded ${
+                    <Pill
+                      className={
                         isSelected
-                          ? "bg-indigo-500 text-white"
-                          : "bg-slate-200 text-slate-600"
-                      }`}
+                          ? "border-white/20 bg-white/20 text-white"
+                          : "border-violet-100 bg-violet-50 text-violet-800"
+                      }
                     >
-                      {dayCompleted}/
-                      {dayTasks.length}
-                    </span>
-
-                  </button>
+                      {done}/{dayTasks.length}
+                    </Pill>
+                  </Button>
                 );
               })}
 
-            </nav>
-
-          </aside>
+            </CardContent>
+          </Card>
 
           {/* ==================================================
-              RIGHT AREA
+              SCHEDULE & TASK ASSIGNMENT
           ================================================== */}
 
-          <main className="lg:col-span-3 bg-white rounded-2xl p-6 shadow-sm border border-slate-200 space-y-6">
+          <Card className="overflow-hidden rounded-[2rem] border-0 bg-white shadow-xl shadow-violet-100/70 lg:col-span-1">
 
-            {/* ==================================================
-                TOP BAR
-            ================================================== */}
+            {/* SCHEDULE HEADER */}
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+            <CardHeader className="flex flex-col gap-4 space-y-0 border-b border-violet-100 px-6 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-8">
 
               <div>
+                <CardTitle className="text-2xl font-bold text-slate-900 sm:text-3xl">
+                  {selectedDay}&apos;s Schedule
+                </CardTitle>
 
-                <h2 className="text-xl font-bold text-slate-900">
-                  {selectedDay}'s Schedule
-                </h2>
-
-                <p className="text-sm text-slate-500">
+                <CardDescription className="mt-0.5 text-sm text-white/80 sm:text-lg">
                   {currentDayTasks.length}{" "}
                   {currentDayTasks.length === 1
                     ? "task"
                     : "tasks"}{" "}
-                  total
-                </p>
-
+                  assigned for {selectedDay}
+                </CardDescription>
               </div>
 
-              {/* PROGRESS */}
+              {/* COMPLETION PROGRESS */}
 
-              <div className="w-full sm:w-48 bg-slate-100 p-2.5 rounded-xl border border-slate-200">
+              <div className="w-full sm:w-60">
 
-                <div className="flex justify-between text-xs font-medium text-slate-600 mb-1">
-
-                  <span>
+                <div className="mb-2 flex justify-between text-xs font-semibold">
+                  <span className="text-slate-500">
                     Completed
                   </span>
 
-                  <span>
+                  <span className="font-bold text-violet-700">
                     {progressPercent}%
                   </span>
-
                 </div>
 
-                <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
-
-                  <div
-                    className="bg-indigo-600 h-2 rounded-full transition-all duration-300"
-                    style={{
-                      width: `${progressPercent}%`,
-                    }}
-                  />
-
-                </div>
+                <ProgressBar value={progressPercent} />
 
               </div>
+            </CardHeader>
 
-            </div>
+            {/* SCHEDULE CONTENT */}
 
-            {/* ==================================================
-                ADD TASK
-            ================================================== */}
+            <CardContent className="space-y-6 px-6 pb-6 pt-6 sm:px-8 sm:pb-8">
 
-            <form
-              onSubmit={handleAddTask}
-              className="flex gap-2"
-            >
+              {/* ==================================================
+                  ASSIGN TASK FORM
+              ================================================== */}
 
-              <input
-                type="text"
-                placeholder={
-                  isSelectedDayPast
-                    ? "Cannot add tasks to past days"
-                    : `Add a task for ${selectedDay}...`
-                }
-                value={newTaskTitle}
-                disabled={
-                  isSelectedDayPast
-                }
-                onChange={(event) =>
-                  setNewTaskTitle(
-                    event.target.value
-                  )
-                }
-                className="flex-1 px-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white disabled:opacity-50 disabled:cursor-not-allowed"
-              />
-
-              <button
-                type="submit"
-                disabled={
-                  isSelectedDayPast
-                }
-                className="bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition disabled:opacity-50 disabled:cursor-not-allowed"
+              <form
+                onSubmit={handleAssignTask}
+                className="space-y-2.5"
               >
-                Add Task
-              </button>
+                <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
 
-            </form>
+                  <Input
+                    placeholder={`Submission title for ${selectedDay}...`}
+                    value={newTaskTitle}
+                    onChange={(e) => setNewTaskTitle(e.target.value)}
+                    className="h-[58px] rounded-2xl border-0 bg-[#f2f1fa] px-5 text-base shadow-none placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-violet-200"
+                  />
 
-            {/* ==================================================
-                TASK LIST
-            ================================================== */}
+                  <Input
+                    placeholder="Description"
+                    value={newTaskDescription}
+                    onChange={(e) => setNewTaskDescription(e.target.value)}
+                    className="h-[58px] rounded-2xl border-0 bg-[#f2f1fa] px-5 text-base shadow-none placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-violet-200"
+                  />
 
-            <div className="space-y-4">
+                  <div className="flex gap-2">
+                    <Label
+                      className="flex h-[58px] cursor-pointer items-center justify-center rounded-2xl border-2 border-violet-200 bg-violet-50 px-4 text-sm font-semibold text-violet-800"
+                    >
+                      <Paperclip className="mr-1.5 h-4 w-4" />
+                      {newTaskFile ? newTaskFile.name : "Choose PDF"}
+                      <input
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        className="hidden"
+                        onChange={(e) => setNewTaskFile(e.target.files?.[0] || null)}
+                      />
+                    </Label>
 
-              {currentDayTasks.length === 0 ? (
-
-                <div className="text-center py-12 border-2 border-dashed border-slate-200 rounded-2xl">
-
-                  <p className="text-slate-400 text-sm">
-                    No tasks added for{" "}
-                    {selectedDay} yet.
-                  </p>
+                    <Button
+                      type="submit"
+                      disabled={isSubmittingConfirm}
+                      className="h-[58px] shrink-0 rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-500 px-6 text-base font-semibold text-white shadow-sm transition-all hover:from-violet-700 hover:to-fuchsia-600"
+                    >
+                      <Plus className="mr-1.5 h-4 w-4" />
+                      {isSubmittingConfirm ? "Submitting..." : "Submit"}
+                    </Button>
+                  </div>
 
                 </div>
+              </form>
 
-              ) : (
+              <Separator className="bg-violet-100" />
 
-                <>
-                  {/* ==================================================
-                      PAGINATED TASKS
-                  ================================================== */}
+              {/* ==================================================
+                  TASK LIST
+                  Fixed height - pagination remains unchanged
+              ================================================== */}
 
-                  {paginatedTasks.map(
-                    (task) => {
+              <div
+                className="flex flex-col"
+                style={{
+                  height: TASK_LIST_HEIGHT,
+                  gap: TASK_GAP,
+                }}
+              >
 
-                      const isTaskLocked =
-                        task.locked ||
-                        isSelectedDayPast;
+                {/* EMPTY STATE */}
 
-                      return (
-                        <div
-                          key={task.id}
-                          className={`p-4 rounded-xl border transition-all ${
-                            isTaskLocked
-                              ? "bg-slate-100/70 border-slate-200"
-                              : "bg-white border-slate-200 hover:border-indigo-200"
-                          }`}
-                        >
+                {currentDayTasks.length === 0 ? (
 
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex h-full flex-col items-center justify-center rounded-[2rem] border-2 border-dashed border-violet-200 bg-white text-center">
 
-                            {/* TASK */}
+                    <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-violet-100">
+                      <ListChecks className="h-7 w-7 text-violet-600" />
+                    </div>
 
-                            <div className="flex items-start gap-3">
+                    <p className="text-sm font-semibold text-slate-800">
+                      No tasks yet
+                    </p>
 
-                              <input
-                                type="checkbox"
-                                checked={
-                                  task.completed
-                                }
-                                disabled={
-                                  isTaskLocked
-                                }
-                                onChange={() =>
-                                  triggerToggleConfirm(
-                                    task
-                                  )
-                                }
-                                className={`mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 ${
-                                  isTaskLocked
-                                    ? "cursor-not-allowed opacity-60"
-                                    : "cursor-pointer"
-                                }`}
-                              />
+                    <p className="mt-1 text-sm text-white/80 sm:text-lg">
+                      Add your first task for {selectedDay} above.
+                    </p>
 
-                              <div>
+                  </div>
 
-                                <p
-                                  className={`text-sm font-medium ${
-                                    task.completed
-                                      ? "line-through text-slate-400"
-                                      : "text-slate-800"
-                                  }`}
-                                >
-                                  {task.title}
-                                </p>
+                ) : (
 
-                                <div className="flex items-center gap-2 mt-1">
+                  /* TASK ROWS */
 
-                                  {/* STATUS */}
+                  paginatedTasks.map((task) => (
 
-                                  <span
-                                    className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
-                                      task.completed
-                                        ? "bg-emerald-100 text-emerald-700"
-                                        : "bg-amber-100 text-amber-700"
-                                    }`}
-                                  >
-                                    {task.completed
-                                      ? "Completed"
-                                      : "Pending"}
-                                  </span>
+                    <div
+                      key={task.id}
+                      style={{ height: TASK_ROW_HEIGHT }}
+                      className="flex shrink-0 items-center justify-between gap-4 rounded-xl border-2 border-violet-100 bg-white px-4 shadow-[0_2px_8px_rgba(91,53,190,0.04)] transition-all hover:border-violet-300 hover:shadow-[0_4px_12px_rgba(91,53,190,0.09)]"
+                    >
 
-                                  {/* LOCK */}
+                      {/* TASK DETAILS */}
 
-                                  {isTaskLocked && (
-                                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-200 text-slate-600 flex items-center gap-1">
+                      <div className="flex min-w-0 items-center gap-3">
 
-                                      🔒 Locked{" "}
+                        <Checkbox
+                          checked={task.completed}
+                          disabled={
+                            task.completed || task.locked
+                          }
+                          onCheckedChange={() =>
+                            triggerToggleConfirm(task)
+                          }
+                          className="border-violet-300 data-[state=checked]:border-violet-600 data-[state=checked]:bg-violet-600"
+                        />
 
-                                      {isSelectedDayPast
-                                        ? "(Past Day)"
-                                        : ""}
+                        <div className="min-w-0">
 
-                                    </span>
-                                  )}
+                          <p
+                            className={`truncate text-sm font-semibold ${
+                              task.completed
+                                ? "text-slate-400 line-through"
+                                : "text-slate-800"
+                            }`}
+                            title={task.title}
+                          >
+                            {task.title}
+                          </p>
 
-                                </div>
+                          <div className="mt-1 flex items-center gap-2">
 
-                              </div>
+                            <Pill
+                              className={
+                                statusStyles[task.status] ||
+                                statusStyles.PENDING
+                              }
+                            >
+                              {statusLabel[task.status] ||
+                                task.status}
+                            </Pill>
 
-                            </div>
+                            {task.description && (
+                              <span
+                                className="truncate text-xs text-slate-500"
+                                title={task.description}
+                              >
+                                {task.description}
+                              </span>
+                            )}
 
-                            {/* PROOF */}
+                          </div>
+                        </div>
+                      </div>
 
-                            <div className="flex items-center gap-2 self-start sm:self-center">
+                      {/* PROOF UPLOAD */}
 
-                              {task.proofName ? (
+                      <div className="shrink-0">
 
-                                <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-200 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-900">
+                        {task.proofName ? (
 
-                                  <span className="uppercase font-bold text-[10px] px-1.5 py-0.5 rounded bg-indigo-200 text-indigo-800">
-                                    {task.proofType}
-                                  </span>
+                          <div className="flex items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-medium text-violet-900">
 
-                                  <span
-                                    className="max-w-[140px] truncate"
-                                    title={
-                                      task.proofName
-                                    }
-                                  >
-                                    {task.proofName}
-                                  </span>
+                            <Pill className="border-violet-200 bg-violet-100 uppercase text-violet-700">
+                              {task.proofType}
+                            </Pill>
 
-                                  {task.proofUrl &&
-                                    task.proofUrl !==
-                                      "#" && (
-                                      <a
-                                        href={
-                                          task.proofUrl
-                                        }
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        className="text-indigo-600 hover:underline font-semibold ml-1"
-                                      >
-                                        View
-                                      </a>
-                                    )}
+                            <span
+                              className="max-w-[110px] truncate"
+                              title={task.proofName}
+                            >
+                              {task.proofName}
+                            </span>
 
-                                </div>
-
-                              ) : isTaskLocked ? (
-
-                                <span className="text-xs text-slate-400 italic">
-                                  No proof attached
-                                </span>
-
-                              ) : (
-
-                                <label className="cursor-pointer bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-xs font-medium px-3 py-2 rounded-lg transition flex items-center gap-1.5">
-
-                                  <span>
-                                    Upload Proof
-                                  </span>
-
-                                  <input
-                                    type="file"
-                                    accept=".pdf,.zip,.doc,.docx,.txt,.png,.jpg,.jpeg"
-                                    onChange={(
-                                      event
-                                    ) =>
-                                      triggerFileUploadConfirm(
-                                        task.id,
-                                        event
-                                      )
-                                    }
-                                    className="hidden"
-                                  />
-
-                                </label>
-
-                              )}
-
-                            </div>
+                            {task.submissionId && (
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadProof(task.submissionId)}
+                                className="font-semibold text-violet-700 hover:underline"
+                              >
+                                Download
+                              </button>
+                            )}
 
                           </div>
 
-                        </div>
-                      );
-                    }
-                  )}
+                        ) : (
 
-                  {/* ==================================================
-                      PAGINATION
-                  ================================================== */}
+                          <Label className="flex cursor-pointer items-center gap-1.5 rounded-lg border-2 border-violet-200 bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-800 transition hover:border-violet-300 hover:bg-violet-100">
 
-                  {totalPages > 1 && (
+                            <Paperclip className="h-3.5 w-3.5" />
 
-                    <div className="pt-4 border-t border-slate-100">
+                            Upload Proof
 
-                      <Pagination>
-
-                        <PaginationContent>
-
-                          {/* PREVIOUS */}
-
-                          <PaginationItem>
-
-                            <PaginationPrevious
-                              href="#"
-                              onClick={(event) => {
-                                event.preventDefault();
-
-                                handlePageChange(
-                                  currentPage - 1
-                                );
-                              }}
-                              className={
-                                currentPage === 1
-                                  ? "pointer-events-none opacity-40"
-                                  : "cursor-pointer"
+                            <input
+                              type="file"
+                              accept=".pdf,.zip,.doc,.docx,.txt,.png,.jpg,.jpeg"
+                              onChange={(e) =>
+                                triggerFileUploadConfirm(
+                                  task.id,
+                                  e
+                                )
                               }
+                              className="hidden"
                             />
 
-                          </PaginationItem>
+                          </Label>
+                        )}
 
-                          {/* PAGE NUMBERS */}
+                      </div>
+                    </div>
 
-                          {Array.from(
-                            {
-                              length:
-                                totalPages,
-                            },
-                            (_, index) =>
-                              index + 1
-                          ).map(
-                            (page) => (
+                  ))
+                )}
 
-                              <PaginationItem
-                                key={page}
-                              >
+              </div>
 
-                                <PaginationLink
-                                  href="#"
-                                  isActive={
-                                    currentPage ===
-                                    page
-                                  }
-                                  onClick={(
-                                    event
-                                  ) => {
-                                    event.preventDefault();
+              {/* ==================================================
+                  PAGINATION
+                  Original pagination behavior and logic retained
+              ================================================== */}
 
-                                    handlePageChange(
-                                      page
-                                    );
-                                  }}
-                                >
-                                  {page}
-                                </PaginationLink>
+              <div className="h-10 border-t border-violet-100 pt-3">
 
-                              </PaginationItem>
+                {totalPages > 1 && (
 
-                            )
-                          )}
+                  <Pagination>
+                    <PaginationContent>
 
-                          {/* ELLIPSIS FOR MANY PAGES */}
+                      <PaginationItem>
+                        <PaginationPrevious
+                          href="#"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            handlePageChange(safePage - 1);
+                          }}
+                          className={`rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 ${
+                            safePage === 1
+                              ? "pointer-events-none opacity-40"
+                              : "cursor-pointer"
+                          }`}
+                        />
+                      </PaginationItem>
 
-                          {totalPages > 7 && (
-                            <PaginationItem>
-                              <PaginationEllipsis />
-                            </PaginationItem>
-                          )}
+                      {getPageList().map((page, index) => (
 
-                          {/* NEXT */}
+                        <PaginationItem
+                          key={`${page}-${index}`}
+                        >
+                          {page === "ellipsis" ? (
 
-                          <PaginationItem>
+                            <PaginationEllipsis />
 
-                            <PaginationNext
+                          ) : (
+
+                            <PaginationLink
                               href="#"
-                              onClick={(event) => {
-                                event.preventDefault();
-
-                                handlePageChange(
-                                  currentPage + 1
-                                );
+                              isActive={safePage === page}
+                              className={`rounded-lg border ${
+                                safePage === page
+                                  ? "border-slate-300 bg-white text-slate-900 ring-1 ring-slate-300 hover:bg-white hover:text-slate-900"
+                                  : "border-slate-200 bg-white text-slate-700 hover:bg-white hover:text-slate-900"
+                              }`}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                handlePageChange(page);
                               }}
-                              className={
-                                currentPage ===
-                                totalPages
-                                  ? "pointer-events-none opacity-40"
-                                  : "cursor-pointer"
-                              }
-                            />
+                            >
+                              {page}
+                            </PaginationLink>
 
-                          </PaginationItem>
+                          )}
+                        </PaginationItem>
 
-                        </PaginationContent>
+                      ))}
 
-                      </Pagination>
+                      <PaginationItem>
+                        <PaginationNext
+                          href="#"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            handlePageChange(safePage + 1);
+                          }}
+                          className={`rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 ${
+                            safePage === totalPages
+                              ? "pointer-events-none opacity-40"
+                              : "cursor-pointer"
+                          }`}
+                        />
+                      </PaginationItem>
+
+                    </PaginationContent>
+                  </Pagination>
+
+                )}
+
+              </div>
+
+            </CardContent>
+          </Card>
+
+        </div>
+
+        {/* ==================================================
+            DASHBOARD STATS
+        ================================================== */}
+
+        {dashboardStats && (
+
+          <section className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+
+            {Object.entries(dashboardStats).map(
+              ([key, value]) => (
+
+                <Card
+                  key={key}
+                  className="rounded-2xl border-2 border-violet-100 bg-white shadow-[0_3px_10px_rgba(91,53,190,0.05)]"
+                >
+
+                  <CardContent className="pt-5">
+
+                    <p className="text-xs font-semibold uppercase tracking-wider text-violet-700">
+                      {key.replaceAll("_", " ")}
+                    </p>
+
+                    <p className="mt-1 text-2xl font-bold text-slate-900">
+                      {String(value)}
+                    </p>
+
+                  </CardContent>
+                </Card>
+
+              )
+            )}
+
+          </section>
+
+        )}
+
+        {/* ==================================================
+            RECENT TASKS & RECENT ACTIVITY
+        ================================================== */}
+
+        {progressData?.progress_history?.length > 0 && (
+
+          <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+
+            {/* RECENT TASKS */}
+
+            <Card className="rounded-2xl border-2 border-violet-100 bg-white shadow-[0_3px_10px_rgba(91,53,190,0.05)]">
+
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-bold text-slate-900">
+                  Recent Tasks
+                </CardTitle>
+              </CardHeader>
+
+              <CardContent className="space-y-2">
+
+                {(recentTasks.length
+                  ? recentTasks
+                  : progressData.progress_history.slice(0, 5)
+                )
+                  .slice(0, 5)
+                  .map((task, index) => (
+
+                    <div
+                      key={task.task_id ?? index}
+                      className="flex items-center justify-between rounded-xl border border-violet-100 bg-violet-50/50 px-3 py-2 text-sm"
+                    >
+
+                      <span className="truncate pr-3 font-medium text-slate-700">
+                        {task.title ||
+                          `Week ${task.week_number}`}
+                      </span>
+
+                      <Pill className="border-violet-200 bg-violet-100 text-violet-700">
+                        {task.status}
+                      </Pill>
 
                     </div>
 
-                  )}
+                  ))}
 
-                </>
+              </CardContent>
+            </Card>
 
-              )}
+            {/* RECENT ACTIVITY */}
 
-            </div>
+            <Card className="rounded-2xl border-2 border-violet-100 bg-white shadow-[0_3px_10px_rgba(91,53,190,0.05)]">
 
-            {/* ==================================================
-                DASHBOARD STATS & RECENT ACTIVITY
-            ================================================== */}
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-bold text-slate-900">
+                  Recent Activity
+                </CardTitle>
+              </CardHeader>
 
-            {loadError && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
-                {loadError}
-              </div>
-            )}
+              <CardContent className="space-y-2">
 
-            <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-              {{
-                "Assigned": dashboardStats?.assigned_tasks,
-                "Completed": dashboardStats?.completed_tasks ?? progressData?.completed_tasks,
-                "Pending": dashboardStats?.pending_tasks ?? progressData?.pending_tasks,
-                "In Review": dashboardStats?.pending_review ?? progressData?.pending_review,
-                "Progress": progressData ? `${progressData.completion_percentage}%` : "—",
-              } && Object.entries({
-                "Assigned": dashboardStats?.assigned_tasks,
-                "Completed": dashboardStats?.completed_tasks ?? progressData?.completed_tasks,
-                "Pending": dashboardStats?.pending_tasks ?? progressData?.pending_tasks,
-                "In Review": dashboardStats?.pending_review ?? progressData?.pending_review,
-                "Progress": progressData ? `${progressData.completion_percentage}%` : "—",
-              }).map(([label, value]) => (
-                <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{label}</p>
-                  <p className="mt-1 text-xl font-bold text-slate-900">{value ?? 0}</p>
-                </div>
-              ))}
-            </section>
+                {recentActivity.length ? (
 
-            {progressData?.progress_history?.length > 0 && (
-              <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <h2 className="text-sm font-bold text-slate-900">Recent Tasks</h2>
-                  <div className="mt-3 space-y-2">
-                    {(recentTasks.length ? recentTasks : progressData.progress_history.slice(0, 5)).slice(0, 5).map((task, index) => (
-                      <div key={task.task_id ?? index} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-sm">
-                        <span className="truncate pr-3 font-medium text-slate-700">{task.title || `Week ${task.week_number}`}</span>
-                        <span className="text-xs font-semibold text-indigo-600">{task.status}</span>
+                  recentActivity
+                    .slice(0, 5)
+                    .map((item, index) => (
+
+                      <div
+                        key={`${item.task_id}-${item.work_id ?? index}`}
+                        className="rounded-xl border border-violet-100 bg-violet-50/50 px-3 py-2"
+                      >
+
+                        <p className="text-sm font-semibold text-slate-700">
+                          {item.activity}
+                        </p>
+
+                        <p className="truncate text-xs text-slate-500">
+                          {item.description}
+                        </p>
+
                       </div>
-                    ))}
+
+                    ))
+
+                ) : (
+
+                  <p className="text-sm text-white/80 sm:text-lg">
+                    No recent activity.
+                  </p>
+
+                )}
+
+              </CardContent>
+            </Card>
+
+          </section>
+
+        )}
+
+        {/* ==================================================
+            HISTORY
+        ================================================== */}
+
+        {historyWeeks.length > 0 && (
+          <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {historyWeeks.map((week) => (
+              <Card
+                key={week.week}
+                className="rounded-2xl border-2 border-violet-100 bg-white shadow-[0_3px_10px_rgba(91,53,190,0.05)]"
+              >
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm font-bold text-slate-900">
+                    Week {week.week}
+                  </CardTitle>
+                  <CardDescription>
+                    {week.week_start} to {week.week_end}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="grid grid-cols-3 gap-3">
+                  <div>
+                    <p className="text-xs text-slate-500">Assigned</p>
+                    <p className="text-xl font-bold text-slate-900">{week.assigned_days}</p>
                   </div>
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <h2 className="text-sm font-bold text-slate-900">Recent Activity</h2>
-                  <div className="mt-3 space-y-2">
-                    {recentActivity.length ? recentActivity.slice(0, 5).map((item, index) => (
-                      <div key={`${item.task_id}-${item.work_id ?? index}`} className="rounded-xl bg-slate-50 px-3 py-2 text-sm">
-                        <p className="font-medium text-slate-700">{item.activity}</p>
-                        <p className="truncate text-xs text-slate-500">{item.description}</p>
-                      </div>
-                    )) : (
-                      <p className="text-sm text-slate-400">No recent activity.</p>
-                    )}
+                  <div>
+                    <p className="text-xs text-slate-500">Completed</p>
+                    <p className="text-xl font-bold text-violet-700">{week.completed_days}</p>
                   </div>
-                </div>
-              </section>
-            )}
-
-          </main>
-
-        </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Missed</p>
+                    <p className="text-xl font-bold text-slate-900">{week.missed_days}</p>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </section>
+        )}
 
       </div>
 
       {/* ==================================================
-          PROFILE EDIT MODAL
+          PROFILE DIALOG
       ================================================== */}
 
-      {profileEdit.isOpen && (
-        <div className="fixed inset-0 z-[60] bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleProfileUpdate} className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
-            <div>
-              <h3 className="text-lg font-bold text-slate-900">Edit Profile</h3>
-              <p className="text-xs text-slate-500 mt-1">Only name, department, and year can be updated.</p>
+      <Dialog
+        open={profileEdit.isOpen}
+        onOpenChange={(open) =>
+          setProfileEdit((previous) => ({
+            ...previous,
+            isOpen: open,
+          }))
+        }
+      >
+
+        <DialogContent className="rounded-2xl border-2 border-violet-100 sm:max-w-md">
+
+          <form
+            onSubmit={handleProfileUpdate}
+            className="space-y-4"
+          >
+
+            <DialogHeader>
+
+              <DialogTitle className="text-slate-900">
+                Edit Profile
+              </DialogTitle>
+
+              <DialogDescription>
+                Only name, department, and year can be updated.
+              </DialogDescription>
+
+            </DialogHeader>
+
+            <div className="space-y-2">
+
+              <Label htmlFor="profile-name">
+                Name
+              </Label>
+
+              <Input
+                id="profile-name"
+                required
+                value={profileEdit.name}
+                onChange={(e) =>
+                  setProfileEdit((p) => ({
+                    ...p,
+                    name: e.target.value,
+                  }))
+                }
+                className="rounded-lg border-violet-200 focus-visible:ring-violet-200"
+              />
+
             </div>
 
-            <label className="block text-sm font-medium text-slate-700">
-              Name
-              <input
-                value={profileEdit.name}
-                onChange={(event) => setProfileEdit((previous) => ({ ...previous, name: event.target.value }))}
-                required
-                className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </label>
+            <div className="space-y-2">
 
-            <label className="block text-sm font-medium text-slate-700">
-              Department
-              <input
+              <Label htmlFor="profile-dept">
+                Department
+              </Label>
+
+              <Input
+                id="profile-dept"
+                required
                 value={profileEdit.department}
-                onChange={(event) => setProfileEdit((previous) => ({ ...previous, department: event.target.value }))}
-                required
-                className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                onChange={(e) =>
+                  setProfileEdit((p) => ({
+                    ...p,
+                    department: e.target.value,
+                  }))
+                }
+                className="rounded-lg border-violet-200 focus-visible:ring-violet-200"
               />
-            </label>
 
-            <label className="block text-sm font-medium text-slate-700">
-              Year
-              <input
+            </div>
+
+            <div className="space-y-2">
+
+              <Label htmlFor="profile-year">
+                Year
+              </Label>
+
+              <Input
+                id="profile-year"
                 type="number"
-                min="1"
-                max="5"
+                min={1}
+                max={8}
                 value={profileEdit.year}
-                onChange={(event) => setProfileEdit((previous) => ({ ...previous, year: event.target.value }))}
-                className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                onChange={(e) =>
+                  setProfileEdit((p) => ({
+                    ...p,
+                    year: e.target.value,
+                  }))
+                }
+                className="rounded-lg border-violet-200 focus-visible:ring-violet-200"
               />
-            </label>
 
-            <div className="flex justify-end gap-3 pt-2">
-              <button
+            </div>
+
+            <DialogFooter>
+
+              <Button
                 type="button"
-                onClick={() => setProfileEdit((previous) => ({ ...previous, isOpen: false }))}
-                className="px-4 py-2 text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+                variant="outline"
+                className="rounded-lg border-violet-200"
+                onClick={() =>
+                  setProfileEdit((previous) => ({
+                    ...previous,
+                    isOpen: false,
+                  }))
+                }
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+
+              <Button
                 type="submit"
-                className="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition"
+                className="rounded-lg bg-gradient-to-r from-violet-600 to-fuchsia-500 text-white hover:from-violet-700 hover:to-fuchsia-600"
               >
                 Save Changes
-              </button>
-            </div>
+              </Button>
+
+            </DialogFooter>
+
           </form>
-        </div>
-      )}
+
+        </DialogContent>
+      </Dialog>
 
       {/* ==================================================
-          CONFIRMATION MODAL
+          CONFIRMATION DIALOG
       ================================================== */}
 
-      {confirmModal.isOpen && (
+      <Dialog
+        open={confirmModal.isOpen}
+        onOpenChange={(open) => {
+          if (!open && !isSubmittingConfirm) {
+            setConfirmModal(CLOSED_CONFIRM);
+          }
+        }}
+      >
 
-        <div className="fixed inset-0 z-[60] bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <DialogContent className="rounded-2xl border-2 border-violet-100 sm:max-w-md">
 
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
+          <DialogHeader>
 
-            {/* TITLE */}
+            <DialogTitle className="text-slate-900">
+              {confirmModal.actionType === "UPLOAD"
+                ? "Confirm Proof Upload"
+                : "Confirm Task Submission"}
+            </DialogTitle>
 
-            <div className="flex items-center gap-3 text-amber-600">
+            <DialogDescription>
+              {confirmModal.actionType === "UPLOAD"
+                ? `Upload "${
+                    confirmModal.pendingFile?.name ||
+                    "selected file"
+                  }" as proof for this task?`
+                : "Once submitted, this task will be marked completed and locked."}
+            </DialogDescription>
 
-              <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center text-lg font-bold">
-                ⚠️
-              </div>
+          </DialogHeader>
 
-              <h3 className="text-lg font-bold text-slate-900">
-                Confirm Submission
-              </h3>
+          <DialogFooter>
 
-            </div>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isSubmittingConfirm}
+              className="rounded-lg border-violet-200"
+              onClick={() =>
+                setConfirmModal(CLOSED_CONFIRM)
+              }
+            >
+              Cancel
+            </Button>
 
-            {/* MESSAGE */}
+            <Button
+              type="button"
+              disabled={isSubmittingConfirm}
+              onClick={handleConfirmAction}
+              className="rounded-lg bg-gradient-to-r from-violet-600 to-fuchsia-500 text-white hover:from-violet-700 hover:to-fuchsia-600"
+            >
+              {isSubmittingConfirm
+                ? "Saving..."
+                : confirmModal.actionType === "UPLOAD"
+                  ? "Upload Proof"
+                  : "Confirm Submit"}
+            </Button>
 
-            <p className="text-sm text-slate-600 leading-relaxed">
+          </DialogFooter>
 
-              Are you sure you want to finalize
-              this task?
-
-              Once confirmed,
-
-              <strong className="text-slate-900">
-                {" "}
-                this task will be permanently
-                locked and cannot be changed or
-                edited again.
-              </strong>
-
-            </p>
-
-            {/* BUTTONS */}
-
-            <div className="flex justify-end gap-3 pt-2">
-
-              <button
-                onClick={() =>
-                  setConfirmModal({
-                    isOpen: false,
-                    taskId: null,
-                    actionType: null,
-                    pendingFile: null,
-                  })
-                }
-                className="px-4 py-2 text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
-              >
-                Cancel
-              </button>
-
-              <button
-                onClick={
-                  handleConfirmAction
-                }
-                className="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-md shadow-indigo-200 transition"
-              >
-                Yes, Confirm & Lock
-              </button>
-
-            </div>
-
-          </div>
-
-        </div>
-
-      )}
+        </DialogContent>
+      </Dialog>
 
     </div>
   );
