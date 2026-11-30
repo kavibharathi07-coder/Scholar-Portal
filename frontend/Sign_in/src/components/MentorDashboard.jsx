@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { logoutUser } from '../services/authService';
+import { Button } from '@/components/ui/button';
 
 // Sample Groups with Students
 const GROUPS_DATA = [
@@ -165,13 +166,14 @@ export default function MentorDashboard() {
                 </option>
               ))}
             </select>
-            <button
+            <Button
               type="button"
+              variant="outline"
               onClick={handleSignOut}
-              className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-100"
+              className="rounded-xl border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-100"
             >
               Sign Out
-            </button>
+            </Button>
           </div>
         </header>
 
@@ -190,13 +192,14 @@ export default function MentorDashboard() {
                 const status = reportStatuses[student.id];
 
                 return (
-                  <button
+                  <Button
                     key={student.id}
+                    variant="ghost"
                     onClick={() => setSelectedStudentId(student.id)}
-                    className={`w-full flex items-center justify-between p-2.5 rounded-xl transition text-left ${
+                    className={`w-full justify-between p-2.5 rounded-xl transition text-left ${
                       isSelected
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-100'
-                        : 'hover:bg-slate-100 text-slate-700'
+                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-100 hover:bg-indigo-600'
+                        : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
                     <div className="flex items-center gap-3">
@@ -219,7 +222,7 @@ export default function MentorDashboard() {
                         {status}
                       </span>
                     )}
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -345,18 +348,20 @@ export default function MentorDashboard() {
               />
 
               <div className="flex items-center justify-end gap-3">
-                <button
+                <Button
                   onClick={() => handleFinalDecision('Rejected')}
-                  className="px-5 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition"
+                  variant="destructive"
+                  className="px-5 py-2 text-xs font-semibold"
                 >
                   Reject Weekly Submission
-                </button>
-                <button
+                </Button>
+                <Button
                   onClick={() => handleFinalDecision('Approved')}
-                  className="px-5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm transition"
+                  variant="default"
+                  className="px-5 py-2 text-xs font-semibold"
                 >
                   Approve Weekly Submission
-                </button>
+                </Button>
               </div>
             </div>
 

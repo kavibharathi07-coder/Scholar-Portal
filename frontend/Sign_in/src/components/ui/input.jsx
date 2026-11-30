@@ -1,4 +1,5 @@
 import React from "react";
+import { cn } from "../../lib/utils";
 
 export const Input = React.forwardRef(
   ({ className = "", type = "text", ...props }, ref) => {
@@ -6,28 +7,14 @@ export const Input = React.forwardRef(
       <input
         ref={ref}
         type={type}
-        className={`
-          flex
-          h-9
-          w-full
-          rounded-md
-          border
-          border-slate-300
-          bg-white
-          px-3
-          py-1
-          text-sm
-          shadow-sm
-          transition-colors
-          placeholder:text-slate-400
-          focus-visible:outline-none
-          focus-visible:ring-2
-          focus-visible:ring-black
-          focus-visible:ring-offset-1
-          disabled:cursor-not-allowed
-          disabled:opacity-50
-          ${className}
-        `}
+        className={cn(
+          "flex h-12 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm transition-all",
+          "placeholder:text-slate-400",
+          "focus-visible:border-amber-500 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-500/10",
+          "aria-invalid:border-red-500 aria-invalid:ring-4 aria-invalid:ring-red-500/10",
+          "disabled:cursor-not-allowed disabled:opacity-50",
+          className
+        )}
         {...props}
       />
     );

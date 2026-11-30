@@ -14,13 +14,15 @@ import {
   AlertDescription,
   AlertTitle,
 } from "/src/components/ui/alert";
-import { Button } from "/src/components/ui/button";
+import { Button } from "@/components/ui/button";
 import {
   loginUser,
   requestPasswordOtp,
   verifyPasswordOtp,
   resetPassword,
 } from "../services/authService";
+import { Input } from "@/components/ui/input";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 
 /* =========================================================
    FIXED GRADUATION CAP
@@ -847,19 +849,21 @@ export default function AuthPage() {
 
     {/* CLOSE BUTTON */}
 
-    <button
+    <Button
       type="button"
+      variant="ghost"
+      size="icon"
       onClick={() =>
         setToast({
           ...toast,
           show: false,
         })
       }
-      className="absolute right-3 top-3 text-slate-400 hover:text-slate-700 transition-colors"
+      className="absolute right-3 top-3 h-8 w-8 text-slate-400 hover:bg-transparent hover:text-slate-700"
       aria-label="Close notification"
     >
       <span className="text-lg leading-none">&times;</span>
-    </button>
+    </Button>
 
     {/* PROGRESS BAR */}
 
@@ -1000,41 +1004,44 @@ export default function AuthPage() {
 
               {/* TABS */}
 
-              <div className="flex items-center justify-center space-x-2 mb-8">
+              <div className="relative mb-8 grid grid-cols-2 rounded-xl bg-slate-100 p-1 ring-1 ring-slate-200" aria-label="Login role">
+                <motion.div
+                  aria-hidden="true"
+                  className="absolute bottom-1 top-1 w-[calc(50%-4px)] rounded-lg bg-[#082F3D] shadow-md"
+                  initial={false}
+                  animate={{ left: role === "student" ? "4px" : "calc(50%)" }}
+                  transition={{ type: "spring", stiffness: 110, damping: 26, mass: 1.35 }}
+                />
 
-                <button
+                <Button
+                  type="button"
+                  variant="ghost"
                   onClick={() => handleRoleChange("student")}
-                  className={`flex-1 px-4 py-2 text-sm font-medium rounded-lg transition-all flex items-center justify-center space-x-2 ${
-                    role === "student"
-                      ? "bg-amber-500 text-white shadow-md"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  className={`group relative z-10 h-10 px-4 text-sm font-semibold transition-colors hover:bg-transparent ${
+                    role === "student" ? "text-white" : "text-slate-600"
                   }`}
                 >
                   <StudentIcon />
-
                   <span>Student</span>
-                </button>
+                </Button>
 
-                <button
+                <Button
+                  type="button"
+                  variant="ghost"
                   onClick={() => handleRoleChange("mentor")}
-                  className={`flex-1 px-4 py-2 text-sm font-medium rounded-lg transition-all flex items-center justify-center space-x-2 ${
-                    role === "mentor"
-                      ? "bg-amber-500 text-white shadow-md"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  className={`group relative z-10 h-10 px-4 text-sm font-semibold transition-colors hover:bg-transparent ${
+                    role === "mentor" ? "text-white" : "text-slate-600"
                   }`}
                 >
                   <MentorIcon />
-
                   <span>Mentor</span>
-                </button>
+                </Button>
               </div>
 
               {/* TITLE */}
 
               <h2 className="text-2xl md:text-3xl font-serif font-semibold tracking-tight mb-6 text-center">
-                {role === "student"
-                  ? "Student Login"
-                  : "Mentor Login"}
+                Login
               </h2>
 
               {/* FORM */}
@@ -1045,69 +1052,73 @@ export default function AuthPage() {
               >
                 {/* EMAIL */}
 
-                <div>
-                  <label
-                    htmlFor="email"
-                    className="block text-sm font-medium text-slate-700"
-                  >
-                    Official Email
-                  </label>
-
-                  <div className="relative mt-1">
-                    <UserInputIcon />
-
-                    <input
+                <Field>
+                  <FieldLabel htmlFor="email">Official Email</FieldLabel>
+                  <div className="relative">
+                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                      <UserInputIcon />
+                    </div>
+                    <Input
                       type="email"
                       id="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       required
-                      className="w-full h-12 pl-10 pr-4 text-sm rounded-lg border transition-all focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                      className="pl-10"
                       placeholder="you@rajalakshmi.edu.in"
+                      autoComplete="email"
                     />
                   </div>
-                </div>
+                </Field>
 
                 {/* PASSWORD */}
 
-                <div>
-                  <label
-                    htmlFor="password"
-                    className="block text-sm font-medium text-slate-700"
-                  >
-                    Password
-                  </label>
-
-                  <div className="relative mt-1">
-                    <LockIcon />
-
-                    <input
+                <Field>
+                  <div className="flex items-center justify-between">
+                    <FieldLabel htmlFor="password">Password</FieldLabel>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setIsForgotModalOpen(true)}
+                      className="h-auto p-0 text-sm text-[#082F3D] hover:bg-transparent hover:text-[#0B3D4D] hover:underline"
+                    >
+                      Forgot password?
+                    </Button>
+                  </div>
+                  <div className="relative">
+                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                      <LockIcon />
+                    </div>
+                    <Input
                       type={showPassword ? "text" : "password"}
                       id="password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       required
-                      className="w-full h-12 pl-10 pr-4 text-sm rounded-lg border transition-all focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                      className="pl-10 pr-12"
                       placeholder="Enter your password"
+                      autoComplete="current-password"
                     />
-
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon"
                       onClick={() => setShowPassword((prev) => !prev)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2"
+                      className="absolute right-2 top-1/2 h-8 w-8 -translate-y-1/2 bg-transparent p-0 hover:bg-transparent"
                       aria-label="Toggle password visibility"
                     >
                       <EyeIcon show={showPassword} />
-                    </button>
+                    </Button>
                   </div>
-                </div>
+                </Field>
 
                 {/* SUBMIT BUTTON */}
 
                 <div>
-                  <button
+                  <Button
                     type="submit"
-                    className="w-full h-12 px-4 text-sm font-semibold rounded-lg bg-amber-500 text-white transition-all flex items-center justify-center space-x-2 hover:bg-amber-600"
+                    className="h-12 w-full rounded-lg bg-[#082F3D] px-4 text-sm font-semibold text-white hover:bg-[#0B3D4D]"
                     disabled={isLoading}
                   >
                     {isLoading && (
@@ -1133,24 +1144,8 @@ export default function AuthPage() {
                       </svg>
                     )}
 
-                    <span>
-                      {role === "student"
-                        ? "Student Login"
-                        : "Mentor Login"}
-                    </span>
-                  </button>
-                </div>
-
-                {/* FORGOT PASSWORD LINK */}
-
-                <div className="text-center">
-                  <button
-                    type="button"
-                    onClick={() => setIsForgotModalOpen(true)}
-                    className="text-sm text-amber-500 hover:underline"
-                  >
-                    Forgot password?
-                  </button>
+                    <span>Login</span>
+                  </Button>
                 </div>
               </form>
             </div>
@@ -1172,13 +1167,16 @@ export default function AuthPage() {
                 Reset Password
               </h3>
 
-              <button
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
                 onClick={closeModal}
-                className="text-slate-400 hover:text-slate-600"
+                className="h-8 w-8 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                 aria-label="Close"
               >
                 &times;
-              </button>
+              </Button>
             </div>
 
             {/* CONTENT */}
@@ -1198,35 +1196,31 @@ export default function AuthPage() {
                   >
                     {/* EMAIL INPUT */}
 
-                    <div>
-                      <label
-                        htmlFor="reset-email"
-                        className="block text-sm font-medium text-slate-700"
-                      >
-                        Official Email
-                      </label>
-
-                      <div className="relative mt-1">
-                        <UserInputIcon />
-
-                        <input
+                    <Field>
+                      <FieldLabel htmlFor="reset-email">Official Email</FieldLabel>
+                      <div className="relative">
+                        <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                          <UserInputIcon />
+                        </div>
+                        <Input
                           type="email"
                           id="reset-email"
                           value={resetEmail}
                           onChange={(e) => setResetEmail(e.target.value)}
                           required
-                          className="w-full h-12 pl-10 pr-4 text-sm rounded-lg border transition-all focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                          className="pl-10"
                           placeholder="you@rajalakshmi.edu.in"
+                          autoComplete="email"
                         />
                       </div>
-                    </div>
+                    </Field>
 
                     {/* SUBMIT BUTTON */}
 
                     <div>
-                      <button
+                      <Button
                         type="submit"
-                        className="w-full h-12 px-4 text-sm font-semibold rounded-lg bg-amber-500 text-white transition-all flex items-center justify-center space-x-2 hover:bg-amber-600"
+                        className="h-12 w-full rounded-lg bg-[#082F3D] px-4 text-sm font-semibold text-white hover:bg-[#0B3D4D]"
                         disabled={isModalLoading}
                       >
                         {isModalLoading && (
@@ -1253,7 +1247,7 @@ export default function AuthPage() {
                         )}
 
                         <span>Send OTP</span>
-                      </button>
+                      </Button>
                     </div>
                   </form>
                 </div>
@@ -1276,17 +1270,18 @@ export default function AuthPage() {
 
                     <div className="grid grid-cols-6 gap-2">
                       {Array.from({ length: 6 }).map((_, index) => (
-                        <div key={index}>
-                          <input
-                            type="text"
-                            maxLength={1}
-                            value={otp[index] || ""}
-                            onChange={(e) => handleOtpChange(index, e.target.value)}
-                            onKeyDown={(e) => handleOtpKeyDown(index, e)}
-                            ref={(el) => (otpRefs.current[index] = el)}
-                            className="w-full h-12 text-center text-2xl font-semibold rounded-lg border transition-all focus:ring-1 focus:ring-amber-500 focus:outline-none"
-                          />
-                        </div>
+                        <Input
+                          key={index}
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={1}
+                          value={otp[index] || ""}
+                          onChange={(e) => handleOtpChange(index, e.target.value)}
+                          onKeyDown={(e) => handleOtpKeyDown(index, e)}
+                          ref={(el) => (otpRefs.current[index] = el)}
+                          aria-label={`OTP digit ${index + 1}`}
+                          className="h-12 px-0 text-center text-xl font-semibold"
+                        />
                       ))}
                     </div>
 
@@ -1301,9 +1296,9 @@ export default function AuthPage() {
                     {/* SUBMIT BUTTON */}
 
                     <div>
-                      <button
+                      <Button
                         type="submit"
-                        className="w-full h-12 px-4 text-sm font-semibold rounded-lg bg-amber-500 text-white transition-all flex items-center justify-center space-x-2 hover:bg-amber-600"
+                        className="h-12 w-full rounded-lg bg-[#082F3D] px-4 text-sm font-semibold text-white hover:bg-[#0B3D4D]"
                         disabled={isOtpVerifying}
                       >
                         {isOtpVerifying && (
@@ -1330,22 +1325,24 @@ export default function AuthPage() {
                         )}
 
                         <span>Verify OTP</span>
-                      </button>
+                      </Button>
                     </div>
                   </form>
 
                   {/* RESEND OTP LINK */}
 
                   <div className="mt-4 text-center">
-                    <button
+                    <Button
+                      type="button"
+                      variant="link"
                       onClick={handleResendOtp}
-                      className="text-sm text-amber-500 hover:underline"
+                      className="h-auto p-0 text-sm text-[#082F3D] hover:bg-transparent hover:text-[#0B3D4D] hover:underline"
                       disabled={resendLoading}
                     >
                       {resendLoading
                         ? "Resending..."
                         : "Resend OTP"}
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}
@@ -1364,53 +1361,45 @@ export default function AuthPage() {
                   >
                     {/* NEW PASSWORD */}
 
-                    <div>
-                      <label
-                        htmlFor="new-password"
-                        className="block text-sm font-medium text-slate-700"
-                      >
-                        New Password
-                      </label>
-
-                      <div className="relative mt-1">
-                        <LockIcon />
-
-                        <input
+                    <Field>
+                      <FieldLabel htmlFor="new-password">New Password</FieldLabel>
+                      <div className="relative">
+                        <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                          <LockIcon />
+                        </div>
+                        <Input
                           type="password"
                           id="new-password"
                           value={newPassword}
                           onChange={(e) => setNewPassword(e.target.value)}
                           required
-                          className="w-full h-12 pl-10 pr-4 text-sm rounded-lg border transition-all focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                          className="pl-10"
                           placeholder="Enter new password"
+                          autoComplete="new-password"
                         />
                       </div>
-                    </div>
+                    </Field>
 
                     {/* CONFIRM PASSWORD */}
 
-                    <div>
-                      <label
-                        htmlFor="confirm-password"
-                        className="block text-sm font-medium text-slate-700"
-                      >
-                        Confirm Password
-                      </label>
-
-                      <div className="relative mt-1">
-                        <LockIcon />
-
-                        <input
+                    <Field>
+                      <FieldLabel htmlFor="confirm-password">Confirm Password</FieldLabel>
+                      <div className="relative">
+                        <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                          <LockIcon />
+                        </div>
+                        <Input
                           type="password"
                           id="confirm-password"
                           value={confirmPassword}
                           onChange={(e) => setConfirmPassword(e.target.value)}
                           required
-                          className="w-full h-12 pl-10 pr-4 text-sm rounded-lg border transition-all focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                          className="pl-10"
                           placeholder="Confirm new password"
+                          autoComplete="new-password"
                         />
                       </div>
-                    </div>
+                    </Field>
 
                     {/* ERROR MESSAGE */}
 
@@ -1423,9 +1412,9 @@ export default function AuthPage() {
                     {/* SUBMIT BUTTON */}
 
                     <div>
-                      <button
+                      <Button
                         type="submit"
-                        className="w-full h-12 px-4 text-sm font-semibold rounded-lg bg-amber-500 text-white transition-all flex items-center justify-center space-x-2 hover:bg-amber-600"
+                        className="h-12 w-full rounded-lg bg-[#082F3D] px-4 text-sm font-semibold text-white hover:bg-[#0B3D4D]"
                         disabled={isModalLoading}
                       >
                         {isModalLoading && (
@@ -1443,7 +1432,6 @@ export default function AuthPage() {
                               strokeWidth="4"
                               className="opacity-25"
                             />
-
                             <path
                               d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
                               fill="currentColor"
@@ -1452,42 +1440,13 @@ export default function AuthPage() {
                         )}
 
                         <span>Reset Password</span>
-                      </button>
+                      </Button>
                     </div>
                   </form>
                 </div>
               )}
             </div>
           </div>
-        </div>
-      )}
-
-      {/* =====================================================
-          PARTIAL LOADING SCREEN
-      ===================================================== */}
-
-      {(isLoading || isModalLoading) && (
-        <div className="fixed inset-0 z-[300] flex items-center justify-center bg-white/90 backdrop-blur-md">
-          <svg
-            className="animate-spin h-10 w-10 text-amber-500"
-            xmlns="http://www.w3.org/2000/svg"
-            fill="none"
-            viewBox="0 0 24 24"
-          >
-            <circle
-              cx="12"
-              cy="12"
-              r="10"
-              stroke="currentColor"
-              strokeWidth="4"
-              className="opacity-25"
-            />
-
-            <path
-              d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
-              fill="currentColor"
-            />
-          </svg>
         </div>
       )}
     </main>

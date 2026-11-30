@@ -1,7 +1,8 @@
 import * as React from "react";
+import { twMerge } from "tailwind-merge";
 
 function cn(...classes) {
-  return classes.filter(Boolean).join(" ");
+  return twMerge(classes.filter(Boolean).join(" "));
 }
 
 const Button = React.forwardRef(
@@ -16,7 +17,7 @@ const Button = React.forwardRef(
   ) => {
     const variants = {
       default:
-        "bg-[#18263E] text-white hover:bg-[#121C2E]",
+        "bg-slate-950 text-white shadow-sm hover:bg-slate-800",
 
       destructive:
         "bg-red-600 text-white hover:bg-red-700",
@@ -52,7 +53,7 @@ const Button = React.forwardRef(
       <button
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 disabled:pointer-events-none disabled:opacity-50",
+          "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
           variants[variant],
           sizes[size],
           className

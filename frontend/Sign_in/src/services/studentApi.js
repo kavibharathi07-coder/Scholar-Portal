@@ -6,6 +6,7 @@ export const STUDENT_API_BASE_URL =
 async function studentApiRequest(path, options = {}) {
   const headers = { ...(options.headers || {}) };
 
+  // The browser must set the multipart boundary for FormData requests.
   if (!(options.body instanceof FormData)) {
     headers["Content-Type"] = headers["Content-Type"] || "application/json";
   }
@@ -16,26 +17,25 @@ async function studentApiRequest(path, options = {}) {
     headers,
   });
 
-  let data = null;
+  let body = null;
   try {
-    data = await response.json();
+    body = await response.json();
   } catch {
-    data = null;
+    body = null;
   }
 
   if (!response.ok) {
-    const detail = Array.isArray(data?.detail)
-      ? data.detail[0]?.msg
-      : data?.detail;
-
-    throw new Error(
-      data?.error ||
-      detail ||
-      `Student API request failed (${response.status}).`
+    const detail = Array.isArray(body?.detail)
+      ? body.detail[0]?.msg
+      : body?.detail;
+    const error = new Error(
+      body?.error || detail || `Student API request failed (${response.status}).`
     );
+    error.status = response.status;
+    throw error;
   }
 
-  return data;
+  return body;
 }
 
 export const getStudentDashboard = () =>
@@ -50,29 +50,36 @@ export const updateStudentProfile = (updates) =>
     body: JSON.stringify(updates),
   });
 
-export const getStudentTasks = ({ status, page = 1, limit = 100 } = {}) => {
-  const params = new URLSearchParams();
-
-  if (status) {
-    params.set("status", status);
-  }
-
-  params.set("page", String(page));
-  params.set("limit", String(limit));
-
-  return studentApiRequest(`/student/tasks?${params.toString()}`);
-};
-
-export const submitStudentTask = ({ taskId, comment, file }) => {
+export const createStudentSubmission = ({ title, description, file }) => {
   const formData = new FormData();
-  formData.append("comment", comment);
+  formData.append("title", title);
+  formData.append("description", description);
   formData.append("file", file);
 
-  return studentApiRequest(`/student/tasks/${taskId}/submissions`, {
+  return studentApiRequest("/student/submissions", {
     method: "POST",
     body: formData,
   });
 };
 
-export const getStudentProgress = () =>
-  studentApiRequest("/student/progress");
+export const getStudentHistory = ({ page = 1, limit = 50 } = {}) => {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  return studentApiRequest(`/student/history?${params.toString()}`);
+};
+
+export const downloadStudentProof = async (proofUrl) => {
+  const apiOrigin = new URL(STUDENT_API_BASE_URL, window.location.origin).origin;
+  const url = new URL(proofUrl, apiOrigin);
+  if (url.origin !== apiOrigin) {
+    throw new Error("Proof links must use the configured API origin.");
+  }
+
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) {
+    const error = new Error(`Could not download proof (${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+
+  return response.blob();
+};

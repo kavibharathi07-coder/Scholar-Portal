@@ -1,1 +1,93 @@
 @import "tailwindcss";
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+:root {
+  --app-white: #ffffff;
+  --app-light-grey: #f1f3f5;
+  --app-black: #111111;
+  --dashboard-border: #9ca3af;
+  --dashboard-border-hover: #9ca3af;
+  --dashboard-soft-grey: #f3f6fa;
+  --dashboard-red-border: #fecaca;
+}
+
+/* Clean professional dashboard borders; red error state remains red. */
+.student-dashboard .border-slate-100,
+.student-dashboard .border-slate-200,
+.student-dashboard .border-slate-300,
+.student-dashboard .border-slate-400,
+.student-dashboard .border-slate-700,
+.student-dashboard .border-slate-800,
+.student-dashboard [class*="border-amber"],
+.student-dashboard [class*="border-orange"] {
+  border-color: var(--dashboard-border) !important;
+}
+
+.student-dashboard [class*="border-red"] {
+  border-color: var(--dashboard-red-border) !important;
+}
+
+.student-dashboard .hover\:border-slate-300:hover,
+.student-dashboard .hover\:border-slate-500:hover,
+.student-dashboard .hover\:border-indigo-200:hover {
+  border-color: var(--dashboard-border-hover) !important;
+}
+
+.student-dashboard .border-dashed {
+  border-style: dashed !important;
+  border-color: var(--dashboard-border) !important;
+}
+
+/* Every dashboard container uses a 4px neutral border. */
+.student-dashboard [class*="rounded-"][class*="bg-white"],
+.student-dashboard [class*="rounded-"][class*="bg-slate-50"],
+.student-dashboard [class*="rounded-"][class*="bg-slate-100"] {
+  border-width: 4px !important;
+  border-style: solid !important;
+  border-color: var(--dashboard-border) !important;
+}
+
+.student-dashboard [class*="border-dashed"] {
+  border-style: dashed !important;
+  border-color: var(--dashboard-border) !important;
+}
+
+body,
+#root {
+  color: var(--app-black) !important;
+}
+
+.student-dashboard button,
+.student-dashboard [role="button"] {
+  background-color: var(--app-white) !important;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.student-dashboard button:hover,
+.student-dashboard [role="button"]:hover,
+.student-dashboard button:active,
+.student-dashboard [role="button"]:active,
+.student-dashboard button:focus,
+.student-dashboard [role="button"]:focus {
+  background-color: var(--app-light-grey) !important;
+}
+
+input,
+select,
+textarea {
+  background: var(--app-white) !important;
+  color: var(--app-black) !important;
+}
+
+.student-dashboard,
+.student-dashboard * {
+  color: #111111 !important;
+  -webkit-text-stroke: 0.25px #111111;
+}
+
