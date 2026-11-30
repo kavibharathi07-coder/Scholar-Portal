@@ -709,11 +709,11 @@ export default function StudentDashboard() {
                   </Avatar>
 
                   <div className="hidden text-left sm:block">
-                    <div className="text-sm font-semibold leading-tight text-slate-800">
+                    <div className="text-sm font-semibold leading-tight text-black" style={{ color: "#000000" }}>
                       {profile.name}
                     </div>
 
-                    <div className="max-w-[130px] truncate text-xs leading-tight text-slate-500">
+                    <div className="max-w-[130px] truncate text-xs leading-tight text-black" style={{ color: "#000000" }}>
                       {profile.email}
                     </div>
                   </div>
@@ -725,13 +725,14 @@ export default function StudentDashboard() {
               <DropdownMenuContent
                 align="end"
                 className="w-64 rounded-xl border-violet-100 shadow-xl"
+                style={{ color: "#000000" }}
               >
                 <DropdownMenuLabel className="font-normal">
-                  <p className="truncate text-sm font-semibold text-slate-800">
+                  <p className="truncate text-sm font-semibold text-black" style={{ color: "#000000" }}>
                     {profile.name}
                   </p>
 
-                  <p className="truncate text-xs text-slate-500">
+                  <p className="truncate text-xs text-black" style={{ color: "#000000" }}>
                     {profile.email}
                   </p>
                 </DropdownMenuLabel>
@@ -740,24 +741,29 @@ export default function StudentDashboard() {
 
                 <DropdownMenuItem
                   onSelect={openProfileEditor}
-                  className="cursor-pointer focus:bg-violet-50 focus:text-violet-700"
+                  className="cursor-pointer text-black focus:bg-violet-50 focus:text-black"
+                  style={{ color: "#000000" }}
                 >
-                  <User className="mr-2 h-4 w-4" />
+                  <User className="mr-2 h-4 w-4 text-black" style={{ color: "#000000" }} />
                   Profile
                 </DropdownMenuItem>
 
-                <DropdownMenuItem className="cursor-pointer focus:bg-violet-50 focus:text-violet-700">
-                  <FileText className="mr-2 h-4 w-4" />
-                  Terms &amp; Policies
+                <DropdownMenuItem
+                  className="cursor-pointer text-black focus:bg-violet-50 focus:text-black"
+                  style={{ color: "#000000" }}
+                >
+                  <FileText className="mr-2 h-4 w-4 text-black" style={{ color: "#000000" }} />
+                  Terms &amp; Conditions
                 </DropdownMenuItem>
 
                 <DropdownMenuSeparator />
 
                 <DropdownMenuItem
                   onSelect={handleSignOut}
-                  className="cursor-pointer text-red-600 focus:bg-red-50 focus:text-red-600"
+                  className="cursor-pointer text-black focus:bg-red-50 focus:text-black"
+                  style={{ color: "#000000" }}
                 >
-                  <LogOut className="mr-2 h-4 w-4" />
+                  <LogOut className="mr-2 h-4 w-4 text-black" style={{ color: "#000000" }} />
                   Sign Out
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -901,7 +907,7 @@ export default function StudentDashboard() {
 
                   <Button
                     type="submit"
-                    className="h-[58px] shrink-0 rounded-l-none rounded-r-2xl bg-gradient-to-r from-violet-600 to-fuchsia-500 px-6 text-base font-semibold text-white shadow-sm transition-all hover:from-violet-700 hover:to-fuchsia-600"
+                    className="h-[58px] shrink-0 rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-500 px-6 text-base font-semibold text-white shadow-sm transition-all hover:from-violet-700 hover:to-fuchsia-600"
                   >
                     <Plus className="mr-1.5 h-4 w-4" />
                     Assign Task
