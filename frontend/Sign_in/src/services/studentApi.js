@@ -50,17 +50,44 @@ export const updateStudentProfile = (updates) =>
     body: JSON.stringify(updates),
   });
 
-export const createStudentSubmission = ({ title, description, file }) => {
+const submissionFormData = ({ title, description, file }) => {
   const formData = new FormData();
   formData.append("title", title);
   formData.append("description", description || "");
   formData.append("file", file);
+  return formData;
+};
+
+export const createStudentSubmission = ({
+  title,
+  description,
+  file,
+  submissionDate,
+}) => {
+  const formData = submissionFormData({ title, description, file });
+  if (submissionDate) {
+    formData.append("submission_date", submissionDate);
+  }
 
   return studentApiRequest("/student/submissions", {
     method: "POST",
     body: formData,
   });
 };
+
+export const createStudentResubmission = ({
+  submissionId,
+  title,
+  description,
+  file,
+}) =>
+  studentApiRequest(
+    `/student/submissions/${submissionId}/resubmissions`,
+    {
+      method: "POST",
+      body: submissionFormData({ title, description, file }),
+    }
+  );
 
 export const getStudentHistory = ({ year, month, week } = {}) => {
   const params = new URLSearchParams();
@@ -72,9 +99,12 @@ export const getStudentHistory = ({ year, month, week } = {}) => {
   return studentApiRequest(`/student/history${query ? `?${query}` : ""}`);
 };
 
-export const downloadStudentProof = async (submissionId) => {
+export const downloadStudentProof = async (submissionId, attemptNumber) => {
+  const query = attemptNumber
+    ? `?attempt_number=${encodeURIComponent(attemptNumber)}`
+    : "";
   const response = await fetch(
-    `${STUDENT_API_BASE_URL}/student/submissions/${submissionId}/proof`,
+    `${STUDENT_API_BASE_URL}/student/submissions/${submissionId}/proof${query}`,
     { credentials: "include" }
   );
 

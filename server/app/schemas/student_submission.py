@@ -12,6 +12,10 @@ class StudentSubmissionData(BaseModel):
     proof_url: str
     submitted_at: datetime
     mentor: str | None = None
+    status: str
+    attempt_number: int = Field(..., ge=1)
+    review_feedback: str | None = None
+    resubmit_until: datetime | None = None
 
 
 class StudentSubmissionResponse(BaseModel):

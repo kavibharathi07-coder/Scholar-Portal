@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = True
     ENVIRONMENT: str = "development"
+    DEMO_RESUBMISSION_ENABLED: bool = False
 
     # ALLOWED EMAIL DOMAINS
     ALLOWED_EMAIL_DOMAINS: List[str] = ["rajalakshmi.edu.in"]
