@@ -16,6 +16,7 @@ import {
   CalendarDays,
   ChevronDown,
   FileText,
+  History,
   ListChecks,
   LogOut,
   Paperclip,
@@ -89,15 +90,13 @@ const DAY_NAMES = [
   "Saturday",
 ];
 
-const TASKS_PER_PAGE = 3;
+const TASKS_PER_PAGE = 1;
 
 // Fixed sizes keep the schedule card the same height
-const TASK_ROW_HEIGHT = 84;
+const TASK_ROW_HEIGHT = 72;
 const TASK_GAP = 12;
 
-const TASK_LIST_HEIGHT =
-  TASKS_PER_PAGE * TASK_ROW_HEIGHT +
-  (TASKS_PER_PAGE - 1) * TASK_GAP;
+const TASK_LIST_HEIGHT = TASK_ROW_HEIGHT;
 
 const INITIAL_TASKS = {
   Monday: [],
@@ -142,6 +141,77 @@ const getInitials = (name) =>
     .map((part) => part[0]?.toUpperCase())
     .join("");
 
+const getHistoryWeekKey = (week) =>
+  `${week?.week_start || ""}_${week?.week_end || ""}_${week?.week ?? ""}`;
+
+const getLocalDateInputValue = () => {
+  const date = new Date();
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const normalizeHistoryDate = (value) => String(value || "").slice(0, 10);
+
+const getHistorySemester = (weekStart) => {
+  const month = Number(normalizeHistoryDate(weekStart).slice(5, 7));
+  return month >= 1 && month <= 6 ? 1 : 2;
+};
+
+const getReviewPresentation = (task) => {
+  const submissionStatus = String(task?.submissionStatus || task?.status || "").toUpperCase();
+
+  if (submissionStatus === "APPROVED") {
+    return {
+      label: "Approved",
+      detail: task.reviewFeedback || "The mentor approved this submission.",
+      className: "border-emerald-200 bg-emerald-50 text-emerald-800",
+    };
+  }
+
+  if (
+    submissionStatus === "REVISION_REQUIRED" ||
+    submissionStatus === "REVISION_OVERDUE" ||
+    submissionStatus === "RESUBMISSION_OPEN"
+  ) {
+    return {
+      label:
+        submissionStatus === "REVISION_OVERDUE"
+          ? "Resubmission overdue"
+          : "Mentor requested an update",
+      detail: task.reviewFeedback || "The mentor requested changes to this submission.",
+      className: "border-orange-200 bg-orange-50 text-orange-800",
+    };
+  }
+
+  if (submissionStatus === "RESUBMITTED") {
+    return {
+      label: "Resubmitted",
+      detail: "Your updated submission is waiting for mentor review.",
+      className: "border-blue-200 bg-blue-50 text-blue-800",
+    };
+  }
+
+  if (submissionStatus === "SUBMITTED") {
+    return {
+      label: "Review pending",
+      detail: "Submitted successfully. Waiting for mentor review.",
+      className: "border-blue-200 bg-blue-50 text-blue-800",
+    };
+  }
+
+  if (task?.reviewFeedback) {
+    return {
+      label: "Mentor feedback",
+      detail: task.reviewFeedback,
+      className: "border-orange-200 bg-orange-50 text-orange-800",
+    };
+  }
+
+  return null;
+};
+
 // ==================================================
 // REUSABLE UI COMPONENTS
 // ==================================================
@@ -166,6 +236,7 @@ const ProgressBar = ({ value }) => (
 const statusStyles = {
   APPROVED: "border-emerald-200 bg-emerald-50 text-emerald-700",
   SUBMITTED: "border-blue-200 bg-blue-50 text-blue-700",
+  RESUBMITTED: "border-blue-200 bg-blue-50 text-blue-700",
   RESUBMISSION_OPEN: "border-orange-200 bg-orange-50 text-orange-700",
   REVISION_REQUIRED: "border-orange-200 bg-orange-50 text-orange-700",
   REVISION_OVERDUE: "border-red-200 bg-red-50 text-red-700",
@@ -177,7 +248,8 @@ const statusStyles = {
 
 const statusLabel = {
   APPROVED: "Completed",
-  SUBMITTED: "Submitted",
+  SUBMITTED: "Submitted · waiting for mentor review",
+  RESUBMITTED: "Resubmitted · waiting for mentor review",
   RESUBMISSION_OPEN: "Resubmission open",
   REVISION_REQUIRED: "Revision required",
   REVISION_OVERDUE: "Revision deadline passed",
@@ -226,6 +298,17 @@ export default function StudentDashboard() {
   const [dashboardStats, setDashboardStats] = useState(null);
   const [daysByName, setDaysByName] = useState({});
   const [historyWeeks, setHistoryWeeks] = useState([]);
+  const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
+  const [historyFilterType, setHistoryFilterType] = useState("week");
+  const [selectedHistoryWeekId, setSelectedHistoryWeekId] = useState("all");
+  const [selectedHistorySemester, setSelectedHistorySemester] = useState("1");
+  const [selectedHistoryDate, setSelectedHistoryDate] = useState(getLocalDateInputValue());
+  const [selectedHistoryYear, setSelectedHistoryYear] = useState(
+    String(new Date().getFullYear())
+  );
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const loadedHistoryMonthsRef = useRef(new Set());
   const [progressData, setProgressData] = useState(null);
   const [recentTasks, setRecentTasks] = useState([]);
   const [recentActivity, setRecentActivity] = useState([]);
@@ -239,8 +322,10 @@ export default function StudentDashboard() {
 
   const currentDayTasks = tasks[selectedDay] || [];
   const selectedDayData = daysByName[selectedDay] || null;
+  const isSelectedDayToday = selectedDayData?.date === getLocalDateInputValue();
   const canSubmitSelectedDay = Boolean(
-    selectedDayData?.can_submit || selectedDayData?.can_resubmit
+    selectedDayData?.can_resubmit ||
+    (selectedDayData?.can_submit && isSelectedDayToday)
   );
 
   const totalPages = Math.max(
@@ -266,6 +351,37 @@ export default function StudentDashboard() {
     : 0;
 
   const avatarUrl = getDefaultAvatar(profile.name, profile.email);
+
+  const sortedHistoryWeeks = [...historyWeeks].sort((a, b) =>
+    normalizeHistoryDate(b.week_start).localeCompare(
+      normalizeHistoryDate(a.week_start)
+    )
+  );
+
+  const selectedHistoryWeek = sortedHistoryWeeks.find(
+    (week) => getHistoryWeekKey(week) === selectedHistoryWeekId
+  );
+
+  const dateMatchedHistoryWeek = null;
+
+  const filteredHistoryWeeks =
+    historyFilterType === "semester"
+      ? sortedHistoryWeeks.filter((week) => {
+          const date = normalizeHistoryDate(week.week_start);
+          const year = Number(date.slice(0, 4));
+          return (
+            year === Number(selectedHistoryYear) &&
+            getHistorySemester(date) === Number(selectedHistorySemester)
+          );
+        })
+      : selectedHistoryWeekId === "all"
+        ? sortedHistoryWeeks
+        : selectedHistoryWeek
+          ? [selectedHistoryWeek]
+          : [];
+
+  const selectedDayTask = currentDayTasks[0] || null;
+  const selectedDayReview = getReviewPresentation(selectedDayTask);
 
   // ==================================================
   // ACTIONS
@@ -435,6 +551,51 @@ export default function StudentDashboard() {
     }
   };
 
+  const handleHistoryDateChange = async (value) => {
+    setSelectedHistoryDate(value);
+    setHistoryError("");
+
+    if (!value) return;
+
+    const [yearPart, monthPart] = value.split("-");
+    const year = Number(yearPart);
+    const month = Number(monthPart);
+
+    if (!year || !month) return;
+
+    const monthKey = `${year}-${String(month).padStart(2, "0")}`;
+    if (loadedHistoryMonthsRef.current.has(monthKey)) return;
+
+    setIsLoadingHistory(true);
+    try {
+      const historyResult = await getStudentHistory({ year, month });
+      const fetchedWeeks = historyResult.data?.weeks || [];
+
+      setHistoryWeeks((previous) => {
+        const merged = new Map(
+          previous.map((week) => [getHistoryWeekKey(week), week])
+        );
+        fetchedWeeks.forEach((week) => {
+          merged.set(getHistoryWeekKey(week), week);
+        });
+        return [...merged.values()];
+      });
+
+      loadedHistoryMonthsRef.current.add(monthKey);
+    } catch (error) {
+      if (error.status !== 404) {
+        setHistoryError(error.message || "Could not load history for the selected date.");
+      }
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
+
+  const openHistory = () => {
+    setHistoryFilterType("week");
+    setHistoryDialogOpen(true);
+  };
+
   const openProfileEditor = () => {
     setProfileEdit({
       isOpen: true,
@@ -453,7 +614,7 @@ export default function StudentDashboard() {
         : Number(profileEdit.year);
 
     if (parsedYear !== undefined && Number.isNaN(parsedYear)) {
-      alert("Please enter a valid numeric year.");
+      alert("Please enter a valid numeric semester.");
       return;
     }
 
@@ -554,9 +715,17 @@ export default function StudentDashboard() {
         if (!targetDay) return;
 
         const submission = item.submission;
-        const status = String(item.status || "MISSED").toUpperCase();
+        const status = String(submission?.status || item.status || "MISSED").toUpperCase();
         const submissionId = submission?.id;
+
+        // Keep the day record even when it has no submission yet. The form
+        // needs can_submit from this record to allow the first task today.
         groupedDays[targetDay] = item;
+
+        // An open day without a submission should remain an empty task list.
+        if (!submission && status === "OPEN") {
+          return;
+        }
 
         groupedTasks[targetDay].push({
           id: submissionId ?? `daily-${item.date}-${index}`,
@@ -575,7 +744,11 @@ export default function StudentDashboard() {
           canSubmit: Boolean(item.can_submit),
           canResubmit: Boolean(item.can_resubmit),
           deadline: item.deadline,
-          reviewFeedback: item.review_feedback,
+          submissionStatus: submission?.status || status,
+          attemptNumber: submission?.attempt_number ?? null,
+          resubmitUntil: submission?.resubmit_until || null,
+          mentorName: submission?.mentor || null,
+          reviewFeedback: submission?.review_feedback || item.review_feedback || null,
         });
       });
 
@@ -583,11 +756,17 @@ export default function StudentDashboard() {
       setDaysByName(groupedDays);
 
       try {
+        const historyYear = now.getFullYear();
+        const historyMonth = now.getMonth() + 1;
         const historyResult = await getStudentHistory({
-          year: now.getFullYear(),
-          month: now.getMonth() + 1,
+          year: historyYear,
+          month: historyMonth,
         });
-        setHistoryWeeks(historyResult.data?.weeks || []);
+        const fetchedWeeks = historyResult.data?.weeks || [];
+        setHistoryWeeks(fetchedWeeks);
+        loadedHistoryMonthsRef.current.add(
+          `${historyYear}-${String(historyMonth).padStart(2, "0")}`
+        );
       } catch (error) {
         if (error.status !== 404) {
           setHistoryWeeks([]);
@@ -686,7 +865,7 @@ export default function StudentDashboard() {
             </h1>
 
             <p className="mt-1 text-sm text-white/80 sm:text-lg">
-              Assign tasks, submit proof, and confirm your tasks for all weekdays.
+              Add one task for today, submit proof, and follow your mentor review.
             </p>
           </div>
 
@@ -759,6 +938,15 @@ export default function StudentDashboard() {
                 </DropdownMenuItem>
 
                 <DropdownMenuItem
+                  onSelect={openHistory}
+                  className="cursor-pointer text-black focus:bg-violet-50 focus:text-black"
+                  style={{ color: "#000000" }}
+                >
+                  <History className="mr-2 h-4 w-4 text-black" style={{ color: "#000000" }} />
+                  History
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
                   className="cursor-pointer text-black focus:bg-violet-50 focus:text-black"
                   style={{ color: "#000000" }}
                 >
@@ -781,6 +969,31 @@ export default function StudentDashboard() {
 
           </div>
         </header>
+
+        {/* ==================================================
+            DASHBOARD STATS
+            Moved directly below the header for quick visibility
+        ================================================== */}
+
+        {dashboardStats && (
+          <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            {Object.entries(dashboardStats).map(([key, value]) => (
+              <Card
+                key={key}
+                className="min-h-[92px] rounded-2xl border border-violet-100 bg-white shadow-[0_3px_10px_rgba(91,53,190,0.05)]"
+              >
+                <CardContent className="flex h-full flex-col justify-center px-5 py-4">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-violet-700">
+                    {key.replaceAll("_", " ")}
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">
+                    {String(value)}
+                  </p>
+                </CardContent>
+              </Card>
+            ))}
+          </section>
+        )}
 
         {/* ==================================================
             MAIN GRID
@@ -861,7 +1074,7 @@ export default function StudentDashboard() {
 
               <div>
                 <CardTitle className="text-2xl font-bold text-slate-900 sm:text-3xl">
-                  {selectedDay}&apos;s Schedule
+                  Today&apos;s Task
                 </CardTitle>
 
                 <CardDescription className="mt-0.5 text-sm text-white/80 sm:text-lg">
@@ -894,18 +1107,25 @@ export default function StudentDashboard() {
 
             {/* SCHEDULE CONTENT */}
 
-            <CardContent className="space-y-6 px-6 pb-6 pt-6 sm:px-8 sm:pb-8">
+            <CardContent className="space-y-3 px-5 pb-4 pt-4 sm:px-6 sm:pb-5">
 
               {/* ==================================================
                   ASSIGN TASK FORM
               ================================================== */}
 
+              {!isSelectedDayToday && !selectedDayData?.can_resubmit && (
+                <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                  You can add a task only for today.
+                </p>
+              )}
+
+              {canSubmitSelectedDay && (
               <form
                 onSubmit={handleAssignTask}
-                className="space-y-2.5"
+                className="space-y-3"
               >
                 {selectedDayData?.review_feedback && (
-                  <p className="text-sm font-medium text-orange-800">
+                  <p className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-medium text-orange-800">
                     Mentor feedback: {selectedDayData.review_feedback}
                   </p>
                 )}
@@ -915,59 +1135,73 @@ export default function StudentDashboard() {
                     {new Date(selectedDayData.deadline).toLocaleString()}
                   </p>
                 )}
-                <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
 
-                  <Input
-                    placeholder={`Submission title for ${selectedDayData?.date || selectedDay}...`}
-                    value={newTaskTitle}
-                    onChange={(e) => setNewTaskTitle(e.target.value)}
-                    disabled={!canSubmitSelectedDay}
-                    className="h-[58px] rounded-2xl border-0 bg-[#f2f1fa] px-5 text-base shadow-none placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-violet-200"
-                  />
+                {/* Submission title */}
+                <Input
+                  placeholder="Task title..."
+                  value={newTaskTitle}
+                  onChange={(e) => setNewTaskTitle(e.target.value)}
+                  disabled={!canSubmitSelectedDay}
+                  className="h-10 w-full max-w-md rounded-xl border-0 bg-[#f2f1fa] px-5 text-base shadow-none placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-violet-200"
+                />
 
-                  <Input
-                    placeholder="Description"
-                    value={newTaskDescription}
-                    onChange={(e) => setNewTaskDescription(e.target.value)}
-                    disabled={!canSubmitSelectedDay}
-                    className="h-[58px] rounded-2xl border-0 bg-[#f2f1fa] px-5 text-base shadow-none placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-violet-200"
-                  />
+                {/* Larger description field */}
+                <textarea
+                  placeholder="Description: explain what you completed, what you learned, and any important details..."
+                  value={newTaskDescription}
+                  onChange={(e) => setNewTaskDescription(e.target.value)}
+                  disabled={!canSubmitSelectedDay}
+                  rows={3}
+                  className="min-h-[72px] w-full resize-y rounded-xl border-0 bg-[#f2f1fa] px-5 py-4 text-base text-slate-900 shadow-none outline-none placeholder:text-slate-500 transition focus:ring-2 focus:ring-violet-200 disabled:cursor-not-allowed disabled:opacity-60"
+                />
 
-                  <div className="flex gap-2">
-                    <Label
-                      className="flex h-[58px] cursor-pointer items-center justify-center rounded-2xl border-2 border-violet-200 bg-violet-50 px-4 text-sm font-semibold text-violet-800"
-                    >
-                      <Paperclip className="mr-1.5 h-4 w-4" />
+                {/* File selection and submit actions stay below the fields */}
+                <div className="flex flex-col gap-3 border-t border-violet-100 pt-4 sm:flex-row sm:items-center sm:justify-end">
+                  <Label
+                    className={`flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-violet-200 bg-violet-50 px-5 text-sm font-semibold text-violet-800 transition hover:bg-violet-100 sm:max-w-[260px] ${
+                      !canSubmitSelectedDay ? "cursor-not-allowed opacity-60" : ""
+                    }`}
+                  >
+                    <Paperclip className="h-4 w-4 shrink-0" />
+                    <span className="max-w-[210px] truncate">
                       {newTaskFile
                         ? newTaskFile.name
                         : selectedDayData?.can_resubmit
                           ? "Choose replacement PDF"
                           : "Choose PDF"}
-                      <input
-                        type="file"
-                        accept=".pdf,application/pdf"
-                        className="hidden"
-                        disabled={!canSubmitSelectedDay}
-                        onChange={(e) => setNewTaskFile(e.target.files?.[0] || null)}
-                      />
-                    </Label>
+                    </span>
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      className="hidden"
+                      disabled={!canSubmitSelectedDay}
+                      onChange={(e) => setNewTaskFile(e.target.files?.[0] || null)}
+                    />
+                  </Label>
 
-                    <Button
-                      type="submit"
-                      disabled={isSubmittingConfirm || !canSubmitSelectedDay}
-                      className="h-[58px] shrink-0 rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-500 px-6 text-base font-semibold text-white shadow-sm transition-all hover:from-violet-700 hover:to-fuchsia-600"
-                    >
-                      <Plus className="mr-1.5 h-4 w-4" />
-                      {isSubmittingConfirm
-                        ? "Submitting..."
-                        : selectedDayData?.can_resubmit
-                          ? "Resubmit"
-                          : "Submit"}
-                    </Button>
-                  </div>
-
+                  <Button
+                    type="submit"
+                    disabled={isSubmittingConfirm || !canSubmitSelectedDay}
+                    className="min-h-10 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-500 px-8 text-base font-semibold text-white shadow-sm transition-all hover:from-violet-700 hover:to-fuchsia-600"
+                  >
+                    <Plus className="mr-1.5 h-4 w-4" />
+                    {isSubmittingConfirm
+                      ? "Submitting..."
+                      : selectedDayData?.can_resubmit
+                        ? "Resubmit"
+                        : "Submit"}
+                  </Button>
                 </div>
               </form>
+              )}
+
+              {/* Review status from the dashboard submission response */}
+              {selectedDayReview && (
+                <div className={`rounded-lg border px-3 py-2 text-sm ${selectedDayReview.className}`}>
+                  <p className="font-semibold">{selectedDayReview.label}</p>
+                  <p className="mt-0.5">{selectedDayReview.detail}</p>
+                </div>
+              )}
 
               <Separator className="bg-violet-100" />
 
@@ -999,7 +1233,7 @@ export default function StudentDashboard() {
                     </p>
 
                     <p className="mt-1 text-sm text-white/80 sm:text-lg">
-                      Add your first task for {selectedDay} above.
+                      Add your one task for today above.
                     </p>
 
                   </div>
@@ -1224,42 +1458,6 @@ export default function StudentDashboard() {
         </div>
 
         {/* ==================================================
-            DASHBOARD STATS
-        ================================================== */}
-
-        {dashboardStats && (
-
-          <section className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-
-            {Object.entries(dashboardStats).map(
-              ([key, value]) => (
-
-                <Card
-                  key={key}
-                  className="rounded-2xl border-2 border-violet-100 bg-white shadow-[0_3px_10px_rgba(91,53,190,0.05)]"
-                >
-
-                  <CardContent className="pt-5">
-
-                    <p className="text-xs font-semibold uppercase tracking-wider text-violet-700">
-                      {key.replaceAll("_", " ")}
-                    </p>
-
-                    <p className="mt-1 text-2xl font-bold text-slate-900">
-                      {String(value)}
-                    </p>
-
-                  </CardContent>
-                </Card>
-
-              )
-            )}
-
-          </section>
-
-        )}
-
-        {/* ==================================================
             RECENT TASKS & RECENT ACTIVITY
         ================================================== */}
 
@@ -1357,45 +1555,244 @@ export default function StudentDashboard() {
 
         )}
 
-        {/* ==================================================
-            HISTORY
-        ================================================== */}
-
-        {historyWeeks.length > 0 && (
-          <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {historyWeeks.map((week) => (
-              <Card
-                key={week.week}
-                className="rounded-2xl border-2 border-violet-100 bg-white shadow-[0_3px_10px_rgba(91,53,190,0.05)]"
-              >
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-sm font-bold text-slate-900">
-                    Week {week.week}
-                  </CardTitle>
-                  <CardDescription>
-                    {week.week_start} to {week.week_end}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="grid grid-cols-3 gap-3">
-                  <div>
-                    <p className="text-xs text-slate-500">Assigned</p>
-                    <p className="text-xl font-bold text-slate-900">{week.assigned_days}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-slate-500">Completed</p>
-                    <p className="text-xl font-bold text-violet-700">{week.completed_days}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-slate-500">Missed</p>
-                    <p className="text-xl font-bold text-slate-900">{week.missed_days}</p>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </section>
-        )}
-
       </div>
+
+      {/* ==================================================
+          HISTORY DIALOG
+      ================================================== */}
+
+      <Dialog open={historyDialogOpen} onOpenChange={setHistoryDialogOpen}>
+        <DialogContent className="max-h-[88vh] w-[calc(100%-1.5rem)] max-w-4xl overflow-y-auto rounded-2xl border border-violet-100 p-5 sm:p-7">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-xl font-bold text-slate-900 sm:text-2xl">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
+                <History className="h-5 w-5" />
+              </span>
+              Submission History
+            </DialogTitle>
+            <DialogDescription className="text-slate-500">
+              Review your weekly submissions or find the week that contains a particular date.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="mt-2 space-y-5">
+            {/* HISTORY FILTERS */}
+            <div className="rounded-2xl border border-violet-100 bg-violet-50/60 p-4 sm:p-5">
+              <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
+                <CalendarDays className="h-4 w-4 text-violet-700" />
+                Filter history
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Filter type
+                  </Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setHistoryFilterType("week")}
+                      className={`rounded-xl ${
+                        historyFilterType === "week"
+                          ? "border-violet-600 bg-gradient-to-r from-violet-600 to-fuchsia-500 text-white hover:from-violet-700 hover:to-fuchsia-600 hover:text-white"
+                          : "border-violet-200 bg-white text-slate-700 hover:bg-violet-50"
+                      }`}
+                    >
+                      Weekly
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setHistoryFilterType("semester")}
+                      className={`rounded-xl ${
+                        historyFilterType === "semester"
+                          ? "border-violet-600 bg-gradient-to-r from-violet-600 to-fuchsia-500 text-white hover:from-violet-700 hover:to-fuchsia-600 hover:text-white"
+                          : "border-violet-200 bg-white text-slate-700 hover:bg-violet-50"
+                      }`}
+                    >
+                      Semester
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {historyFilterType === "week" ? (
+                    <>
+                      <Label htmlFor="history-week-filter" className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Select week
+                      </Label>
+                      <select
+                        id="history-week-filter"
+                        value={selectedHistoryWeekId}
+                        onChange={(event) => setSelectedHistoryWeekId(event.target.value)}
+                        disabled={!sortedHistoryWeeks.length}
+                        className="h-10 w-full rounded-xl border border-violet-200 bg-white px-3 text-sm text-slate-800 outline-none transition focus:border-violet-500 focus:ring-2 focus:ring-violet-100 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {sortedHistoryWeeks.length ? (
+                          <>
+                            <option value="all">All available weeks</option>
+                            {sortedHistoryWeeks.map((week) => (
+                              <option key={getHistoryWeekKey(week)} value={getHistoryWeekKey(week)}>
+                                Week {week.week} ({week.week_start} to {week.week_end})
+                              </option>
+                            ))}
+                          </>
+                        ) : (
+                          <option value="all">No weekly history available</option>
+                        )}
+                      </select>
+                    </>
+                  ) : (
+                    <>
+                      <Label htmlFor="history-year-filter" className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Select year
+                      </Label>
+                      <div className="grid grid-cols-[120px_1fr] gap-2">
+                        <select
+                          id="history-year-filter"
+                          value={selectedHistoryYear}
+                          onChange={(event) =>
+                            setSelectedHistoryYear(event.target.value)
+                          }
+                          className="h-10 rounded-xl border border-violet-200 bg-white px-3 text-sm text-slate-800 outline-none"
+                        >
+                          {Array.from({ length: 5 }, (_, index) => new Date().getFullYear() - index).map((year) => (
+                            <option key={year} value={year}>{year}</option>
+                          ))}
+                        </select>
+                        <select
+                          value={selectedHistorySemester}
+                          onChange={(event) =>
+                            setSelectedHistorySemester(event.target.value)
+                          }
+                          className="h-10 rounded-xl border border-violet-200 bg-white px-3 text-sm text-slate-800 outline-none"
+                        >
+                          <option value="1">Semester 1 (Jan–Jun)</option>
+                          <option value="2">Semester 2 (Jul–Dec)</option>
+                        </select>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {historyFilterType === "semester" && (
+                <p className="mt-3 text-xs text-slate-500">
+                  Showing weekly history for {selectedHistoryYear}, Semester {selectedHistorySemester}.
+                </p>
+              )}
+            </div>
+
+            {isLoadingHistory && (
+              <div className="flex items-center justify-center gap-2 py-8 text-sm font-medium text-violet-700">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-violet-200 border-t-violet-700" />
+                Loading history...
+              </div>
+            )}
+
+            {historyError && (
+              <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {historyError}
+              </p>
+            )}
+
+            {!isLoadingHistory && filteredHistoryWeeks.length > 0 ? (
+              <div className="space-y-4">
+                {filteredHistoryWeeks.map((week) => {
+                  const assigned = Number(week.assigned_days || 0);
+                  const completed = Number(week.completed_days || 0);
+                  const missed = Number(week.missed_days || 0);
+                  const completionRate = assigned
+                    ? Math.round((completed / assigned) * 100)
+                    : 0;
+
+                  return (
+                    <Card
+                      key={getHistoryWeekKey(week)}
+                      className="rounded-2xl border border-slate-200 bg-white shadow-sm"
+                    >
+                      <CardHeader className="pb-3">
+                        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                          <div>
+                            <CardTitle className="text-base font-bold text-slate-900">
+                              Week {week.week}
+                            </CardTitle>
+                            <CardDescription className="mt-1">
+                              {week.week_start} to {week.week_end}
+                            </CardDescription>
+                          </div>
+                          <span className="text-sm font-semibold text-violet-700">
+                            {completionRate}% completion
+                          </span>
+                        </div>
+                      </CardHeader>
+
+                      <CardContent className="space-y-4">
+                        <div className="grid grid-cols-3 gap-3">
+                          <div>
+                            <p className="text-xs text-slate-500">Assigned</p>
+                            <p className="mt-1 text-2xl font-bold text-slate-900">
+                              {assigned}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-slate-500">Completed</p>
+                            <p className="mt-1 text-2xl font-bold text-violet-700">
+                              {completed}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-slate-500">Missed</p>
+                            <p className="mt-1 text-2xl font-bold text-slate-900">
+                              {missed}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-2 flex items-center justify-between gap-3 text-xs">
+                            <span className="font-semibold text-slate-600">Weekly completion</span>
+                            <span className="font-bold text-violet-700">{completed} / {assigned}</span>
+                          </div>
+                          <div className="h-2.5 overflow-hidden rounded-full bg-violet-100">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-violet-600 to-fuchsia-500 transition-all"
+                              style={{ width: `${completionRate}%` }}
+                            />
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+
+                <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-500">
+                  This history response contains weekly totals. To display individual task titles, submission dates, proof files, and mentor feedback for the selected date, the history API must also return daily submission records.
+                </p>
+              </div>
+            ) : (
+              !isLoadingHistory && (
+                <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-violet-200 bg-white px-5 py-12 text-center">
+                  <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-violet-100 text-violet-700">
+                    <CalendarDays className="h-6 w-6" />
+                  </div>
+                  <p className="font-semibold text-slate-800">
+                    {historyFilterType === "date"
+                      ? "No weekly history found for this date"
+                      : "No weekly history available"}
+                  </p>
+                  <p className="mt-1 max-w-md text-sm text-slate-500">
+                    {historyFilterType === "date"
+                      ? "Choose another date to find its weekly submission summary."
+                      : "Your weekly submission summaries will appear here when they are available."}
+                  </p>
+                </div>
+              )
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* ==================================================
           PROFILE DIALOG
@@ -1425,7 +1822,7 @@ export default function StudentDashboard() {
               </DialogTitle>
 
               <DialogDescription>
-                Only name, department, and year can be updated.
+                Only name, department, and semester can be updated.
               </DialogDescription>
 
             </DialogHeader>
@@ -1475,7 +1872,7 @@ export default function StudentDashboard() {
             <div className="space-y-2">
 
               <Label htmlFor="profile-year">
-                Year
+                Semester
               </Label>
 
               <Input
