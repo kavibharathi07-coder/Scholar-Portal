@@ -46,7 +46,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<StudentDashboard/>} />
+        <Route path="/" element={<SignupPage/>} />
         <Route
           path="/student-dashboard"
           element={
