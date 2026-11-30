@@ -48,6 +48,7 @@ services:
       # REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       ENVIRONMENT: ${ENVIRONMENT:-docker}
       DEBUG: ${DEBUG:-false}
+      DEMO_RESUBMISSION_ENABLED: ${DEMO_RESUBMISSION_ENABLED:-false}
       SECRET_KEY: ${SECRET_KEY:-replace-this-secret-before-production}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}

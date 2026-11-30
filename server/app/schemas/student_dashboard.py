@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 
 from pydantic import BaseModel, Field
@@ -16,6 +16,10 @@ class StudentInfo(BaseModel):
 class StudentDayStatus(str, Enum):
     OPEN = "open"
     SUBMITTED = "submitted"
+    APPROVED = "approved"
+    REVISION_REQUIRED = "revision_required"
+    RESUBMISSION_OPEN = "resubmission_open"
+    REVISION_OVERDUE = "revision_overdue"
     MISSED = "missed"
 
 
@@ -30,6 +34,10 @@ class StudentWeekDay(BaseModel):
     day_of_week: str
     status: StudentDayStatus
     submission: StudentSubmissionData | None = None
+    deadline: datetime | None = None
+    can_submit: bool = False
+    can_resubmit: bool = False
+    review_feedback: str | None = None
 
 
 class CurrentWeekData(BaseModel):

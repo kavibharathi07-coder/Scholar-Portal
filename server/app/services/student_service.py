@@ -1,5 +1,5 @@
 from calendar import monthrange
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -12,7 +12,11 @@ from app.models.User import User
 from app.models.mentor import Mentor
 from app.models.student import Student
 from app.models.student_mentor import StudentMentor
-from app.models.student_submission import StudentSubmission
+from app.models.student_submission import (
+    StudentDayExtension,
+    StudentSubmission,
+    StudentSubmissionAttempt,
+)
 
 
 UPLOAD_DIRECTORY = Path("uploads/student_submissions")
@@ -21,6 +25,18 @@ APP_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 def _current_local_date() -> date:
     return datetime.now(APP_TIMEZONE).date()
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _api_datetime(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 def _find_student_record(db: Session, user: User) -> Student | None:
@@ -86,8 +102,12 @@ def _submission_data(submission: StudentSubmission) -> dict:
         "description": submission.description,
         "proof_filename": submission.proof_filename,
         "proof_url": f"/api/v1/student/submissions/{submission.id}/proof",
-        "submitted_at": submission.submitted_at,
+        "submitted_at": _api_datetime(submission.submitted_at),
         "mentor": mentor_name,
+        "status": submission.status,
+        "attempt_number": submission.attempt_number,
+        "review_feedback": submission.review_feedback,
+        "resubmit_until": _api_datetime(submission.resubmit_until),
     }
 
 
@@ -115,27 +135,80 @@ def get_student_dashboard_data(db: Session, student: User) -> dict:
         submission.submission_date: submission
         for submission in submissions
     }
+    extensions = (
+        db.query(StudentDayExtension)
+        .filter(
+            StudentDayExtension.student_id == student_record.id,
+            StudentDayExtension.submission_date >= week_start,
+            StudentDayExtension.submission_date <= as_of_date,
+        )
+        .all()
+    )
+    extensions_by_date = {
+        extension.submission_date: extension
+        for extension in extensions
+    }
 
     days = []
     current_day = week_start
+    now = _utc_now()
     while current_day <= as_of_date:
         submission = submissions_by_date.get(current_day)
-        if submission:
+        deadline = None
+        review_feedback = None
+        can_submit = False
+        can_resubmit = False
+        submission_status = (
+            (submission.status or "SUBMITTED").upper()
+            if submission
+            else None
+        )
+
+        if submission_status == "APPROVED":
+            day_status = "approved"
+        elif submission_status == "REVISION_REQUIRED":
+            deadline = _api_datetime(submission.resubmit_until)
+            review_feedback = submission.review_feedback
+            if submission.resubmit_until and now <= submission.resubmit_until:
+                day_status = "resubmission_open"
+                can_resubmit = True
+            elif submission.resubmit_until:
+                day_status = "revision_overdue"
+            else:
+                day_status = "revision_required"
+        elif submission:
             day_status = "submitted"
-        elif current_day == today and today.weekday() < 5:
-            day_status = "open"
         else:
-            day_status = "missed"
+            extension = extensions_by_date.get(current_day)
+            if extension and now <= extension.deadline_at:
+                deadline = _api_datetime(extension.deadline_at)
+                day_status = "open"
+                can_submit = True
+            elif extension:
+                deadline = _api_datetime(extension.deadline_at)
+                day_status = "missed"
+            elif current_day == today and today.weekday() < 5:
+                day_status = "open"
+                can_submit = True
+            else:
+                day_status = "missed"
 
         days.append({
             "date": current_day,
             "day_of_week": current_day.strftime("%A"),
             "status": day_status,
             "submission": _submission_data(submission) if submission else None,
+            "deadline": deadline,
+            "can_submit": can_submit,
+            "can_resubmit": can_resubmit,
+            "review_feedback": review_feedback,
         })
         current_day += timedelta(days=1)
 
-    completed_days = len(submissions_by_date)
+    completed_days = sum(
+        day["status"] in {"submitted", "approved"}
+        for day in days
+    )
     elapsed_days = len(days)
 
     return {
@@ -222,37 +295,7 @@ def update_student_profile(
     return fetch_student_profile(db, student)
 
 
-def create_student_submission(
-    db: Session,
-    student: User,
-    title: str,
-    description: str,
-    file: UploadFile,
-    file_bytes: bytes,
-) -> dict:
-    student_record = _get_student_record(db, student)
-    today = _current_local_date()
-
-    if today.weekday() >= 5:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Daily submissions are open Monday through Friday only.",
-        )
-
-    existing_submission = (
-        db.query(StudentSubmission)
-        .filter(
-            StudentSubmission.student_id == student_record.id,
-            StudentSubmission.submission_date == today,
-        )
-        .first()
-    )
-    if existing_submission:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A submission has already been made for today.",
-        )
-
+def _validate_proof(file: UploadFile, file_bytes: bytes) -> str:
     if not file_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -269,25 +312,106 @@ def create_student_submission(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A PDF proof file is required.",
         )
+    return original_filename
 
+
+def create_student_submission(
+    db: Session,
+    student: User,
+    title: str,
+    description: str,
+    file: UploadFile,
+    file_bytes: bytes,
+    submission_date: date | None = None,
+) -> dict:
+    student_record = _get_student_record(db, student)
+    today = _current_local_date()
+    target_date = submission_date or today
+    now = _utc_now()
+
+    if target_date > today:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A submission cannot be made for a future date.",
+        )
+
+    extension = (
+        db.query(StudentDayExtension)
+        .filter(
+            StudentDayExtension.student_id == student_record.id,
+            StudentDayExtension.submission_date == target_date,
+        )
+        .first()
+    )
+    if target_date < today and (
+        extension is None or now > extension.deadline_at
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This past submission date has no active mentor extension.",
+        )
+    if extension and now > extension.deadline_at:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The mentor-granted submission deadline has expired.",
+        )
+    if target_date.weekday() >= 5 and extension is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Daily submissions are open Monday through Friday only.",
+        )
+
+    existing_submission = (
+        db.query(StudentSubmission)
+        .filter(
+            StudentSubmission.student_id == student_record.id,
+            StudentSubmission.submission_date == target_date,
+        )
+        .first()
+    )
+    if existing_submission:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "A submission already exists for this date. "
+                "Use the resubmission endpoint if the mentor requested revisions."
+            ),
+        )
+
+    original_filename = _validate_proof(file, file_bytes)
     stored_filename = f"{uuid4().hex}.pdf"
     UPLOAD_DIRECTORY.mkdir(parents=True, exist_ok=True)
     file_path = UPLOAD_DIRECTORY / stored_filename
-
     assignment = _get_current_mentor_assignment(db, student_record)
     submission = StudentSubmission(
         student_id=student_record.id,
         mentor_id=assignment.mentor_id if assignment else None,
-        submission_date=today,
+        submission_date=target_date,
         title=title.strip(),
         description=description.strip(),
         proof_filename=original_filename,
         proof_storage_name=stored_filename,
+        status="SUBMITTED",
+        attempt_number=1,
+        submitted_at=now,
     )
 
     try:
         file_path.write_bytes(file_bytes)
         db.add(submission)
+        db.flush()
+        db.add(
+            StudentSubmissionAttempt(
+                submission_id=submission.id,
+                attempt_number=1,
+                title=submission.title,
+                description=submission.description,
+                proof_filename=original_filename,
+                proof_storage_name=stored_filename,
+                submitted_at=now,
+                status="SUBMITTED",
+            )
+        )
         db.commit()
         db.refresh(submission)
     except IntegrityError as exc:
@@ -298,16 +422,125 @@ def create_student_submission(
             db.query(StudentSubmission.id)
             .filter(
                 StudentSubmission.student_id == student_record.id,
-                StudentSubmission.submission_date == today,
+                StudentSubmission.submission_date == target_date,
             )
             .first()
         )
         if duplicate:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="A submission has already been made for today.",
+                detail="A submission already exists for this date.",
             ) from exc
         raise
+    except Exception:
+        db.rollback()
+        if file_path.exists():
+            file_path.unlink()
+        raise
+
+    submission = (
+        db.query(StudentSubmission)
+        .options(
+            joinedload(StudentSubmission.mentor).joinedload(Mentor.user)
+        )
+        .filter(StudentSubmission.id == submission.id)
+        .one()
+    )
+    return _submission_data(submission)
+
+
+def create_student_resubmission(
+    db: Session,
+    student: User,
+    submission_id: int,
+    title: str,
+    description: str,
+    file: UploadFile,
+    file_bytes: bytes,
+) -> dict:
+    student_record = _get_student_record(db, student)
+    submission = (
+        db.query(StudentSubmission)
+        .filter(
+            StudentSubmission.id == submission_id,
+            StudentSubmission.student_id == student_record.id,
+        )
+        .first()
+    )
+    if submission is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Submission not found.",
+        )
+
+    now = _utc_now()
+    if (
+        submission.status != "REVISION_REQUIRED"
+        or submission.resubmit_until is None
+        or now > submission.resubmit_until
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="There is no active mentor-authorized resubmission window.",
+        )
+
+    original_filename = _validate_proof(file, file_bytes)
+    stored_filename = f"{uuid4().hex}.pdf"
+    UPLOAD_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    file_path = UPLOAD_DIRECTORY / stored_filename
+    next_attempt_number = submission.attempt_number + 1
+
+    try:
+        file_path.write_bytes(file_bytes)
+        previous_attempt = (
+            db.query(StudentSubmissionAttempt)
+            .filter(
+                StudentSubmissionAttempt.submission_id == submission.id,
+                StudentSubmissionAttempt.attempt_number
+                == submission.attempt_number,
+            )
+            .first()
+        )
+        if previous_attempt:
+            previous_attempt.status = submission.status
+            previous_attempt.review_feedback = submission.review_feedback
+            previous_attempt.reviewed_by = submission.reviewed_by
+            previous_attempt.reviewed_at = submission.reviewed_at
+            previous_attempt.resubmit_until = submission.resubmit_until
+
+        db.add(
+            StudentSubmissionAttempt(
+                submission_id=submission.id,
+                attempt_number=next_attempt_number,
+                title=title.strip(),
+                description=description.strip(),
+                proof_filename=original_filename,
+                proof_storage_name=stored_filename,
+                submitted_at=now,
+                status="SUBMITTED",
+            )
+        )
+        submission.title = title.strip()
+        submission.description = description.strip()
+        submission.proof_filename = original_filename
+        submission.proof_storage_name = stored_filename
+        submission.submitted_at = now
+        submission.attempt_number = next_attempt_number
+        submission.status = "SUBMITTED"
+        submission.review_feedback = None
+        submission.reviewed_by = None
+        submission.reviewed_at = None
+        submission.resubmit_until = None
+        db.commit()
+        db.refresh(submission)
+    except IntegrityError as exc:
+        db.rollback()
+        if file_path.exists():
+            file_path.unlink()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A resubmission attempt was already recorded.",
+        ) from exc
     except Exception:
         db.rollback()
         if file_path.exists():
@@ -368,7 +601,10 @@ def fetch_student_history(
         )
 
     submissions = (
-        db.query(StudentSubmission.submission_date)
+        db.query(
+            StudentSubmission.submission_date,
+            StudentSubmission.status,
+        )
         .filter(
             StudentSubmission.student_id == student_record.id,
             StudentSubmission.submission_date >= week_starts[0],
@@ -381,8 +617,13 @@ def fetch_student_history(
         week_start: set()
         for week_start in week_starts
     }
-    for (submission_date,) in submissions:
+    for submission_date, submission_status in submissions:
         if submission_date.weekday() >= 5:
+            continue
+        if (submission_status or "").upper() in {
+            "REVISION_REQUIRED",
+            "REVISION_OVERDUE",
+        }:
             continue
         submission_week_start = submission_date - timedelta(
             days=submission_date.weekday()
@@ -424,6 +665,7 @@ def get_student_submission_proof(
     db: Session,
     student: User,
     submission_id: int,
+    attempt_number: int | None = None,
 ) -> tuple[Path, str]:
     student_record = _get_student_record(db, student)
     submission = (
@@ -440,7 +682,27 @@ def get_student_submission_proof(
             detail="Submission not found.",
         )
 
-    proof_path = (UPLOAD_DIRECTORY / submission.proof_storage_name).resolve()
+    if attempt_number is None:
+        proof_filename = submission.proof_filename
+        proof_storage_name = submission.proof_storage_name
+    else:
+        attempt = (
+            db.query(StudentSubmissionAttempt)
+            .filter(
+                StudentSubmissionAttempt.submission_id == submission.id,
+                StudentSubmissionAttempt.attempt_number == attempt_number,
+            )
+            .first()
+        )
+        if attempt is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Submission attempt not found.",
+            )
+        proof_filename = attempt.proof_filename
+        proof_storage_name = attempt.proof_storage_name
+
+    proof_path = (UPLOAD_DIRECTORY / proof_storage_name).resolve()
     upload_directory = UPLOAD_DIRECTORY.resolve()
     if upload_directory not in proof_path.parents or not proof_path.is_file():
         raise HTTPException(
@@ -448,4 +710,4 @@ def get_student_submission_proof(
             detail="Submission proof file not found.",
         )
 
-    return proof_path, submission.proof_filename
+    return proof_path, proof_filename

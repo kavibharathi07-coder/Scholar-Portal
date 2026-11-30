@@ -4,6 +4,7 @@ import { logoutUser } from "../services/authService";
 
 import {
   createStudentSubmission,
+  createStudentResubmission,
   downloadStudentProof,
   getStudentDashboard,
   getStudentHistory,
@@ -165,6 +166,11 @@ const ProgressBar = ({ value }) => (
 const statusStyles = {
   APPROVED: "border-emerald-200 bg-emerald-50 text-emerald-700",
   SUBMITTED: "border-blue-200 bg-blue-50 text-blue-700",
+  RESUBMISSION_OPEN: "border-orange-200 bg-orange-50 text-orange-700",
+  REVISION_REQUIRED: "border-orange-200 bg-orange-50 text-orange-700",
+  REVISION_OVERDUE: "border-red-200 bg-red-50 text-red-700",
+  OPEN: "border-amber-200 bg-amber-50 text-amber-700",
+  MISSED: "border-slate-200 bg-slate-100 text-slate-600",
   PROOF_UPLOADED: "border-violet-200 bg-violet-50 text-violet-700",
   PENDING: "border-amber-200 bg-amber-50 text-amber-700",
 };
@@ -172,6 +178,11 @@ const statusStyles = {
 const statusLabel = {
   APPROVED: "Completed",
   SUBMITTED: "Submitted",
+  RESUBMISSION_OPEN: "Resubmission open",
+  REVISION_REQUIRED: "Revision required",
+  REVISION_OVERDUE: "Revision deadline passed",
+  OPEN: "Open",
+  MISSED: "Missed",
   PROOF_UPLOADED: "Proof added",
   PENDING: "Pending",
 };
@@ -213,6 +224,7 @@ export default function StudentDashboard() {
   // ---------- dashboard data ----------
 
   const [dashboardStats, setDashboardStats] = useState(null);
+  const [daysByName, setDaysByName] = useState({});
   const [historyWeeks, setHistoryWeeks] = useState([]);
   const [progressData, setProgressData] = useState(null);
   const [recentTasks, setRecentTasks] = useState([]);
@@ -226,6 +238,10 @@ export default function StudentDashboard() {
   // ---------- derived values ----------
 
   const currentDayTasks = tasks[selectedDay] || [];
+  const selectedDayData = daysByName[selectedDay] || null;
+  const canSubmitSelectedDay = Boolean(
+    selectedDayData?.can_submit || selectedDayData?.can_resubmit
+  );
 
   const totalPages = Math.max(
     1,
@@ -258,6 +274,11 @@ export default function StudentDashboard() {
   const handleAssignTask = async (event) => {
     event.preventDefault();
 
+    if (!canSubmitSelectedDay) {
+      alert("This day is closed. A mentor must extend the deadline to reopen it.");
+      return;
+    }
+
     const title = newTaskTitle.trim();
     const description = newTaskDescription.trim();
 
@@ -274,11 +295,21 @@ export default function StudentDashboard() {
     setIsSubmittingConfirm(true);
 
     try {
-      await createStudentSubmission({
-        title,
-        description,
-        file: newTaskFile,
-      });
+      if (selectedDayData.can_resubmit) {
+        await createStudentResubmission({
+          submissionId: selectedDayData.submission.id,
+          title,
+          description,
+          file: newTaskFile,
+        });
+      } else {
+        await createStudentSubmission({
+          title,
+          description,
+          file: newTaskFile,
+          submissionDate: selectedDayData.date,
+        });
+      }
 
       setNewTaskTitle("");
       setNewTaskDescription("");
@@ -320,9 +351,7 @@ export default function StudentDashboard() {
       : "";
 
     if (!ALLOWED_EXTENSIONS.includes(extension)) {
-      alert(
-        "Please upload PDF, ZIP, DOC, DOCX, TXT, PNG, JPG, or JPEG only."
-      );
+      alert("Please upload a PDF.");
 
       event.target.value = "";
       return;
@@ -358,11 +387,23 @@ export default function StudentDashboard() {
           .flat()
           .find((item) => item.id === taskId);
 
-        await createStudentSubmission({
-          title: task?.title || `${selectedDay} submission`,
-          description: task?.description || "",
-          file: pendingFile,
-        });
+        if (task?.canResubmit) {
+          await createStudentResubmission({
+            submissionId: task.submissionId,
+            title: task.title,
+            description: task.description,
+            file: pendingFile,
+          });
+        } else if (task?.canSubmit) {
+          await createStudentSubmission({
+            title: task.title,
+            description: task.description,
+            file: pendingFile,
+            submissionDate: task.date,
+          });
+        } else {
+          throw new Error("This day is not currently open for submission.");
+        }
 
         await refreshStudentData();
       } else if (actionType === "SUBMIT") {
@@ -498,49 +539,48 @@ export default function StudentDashboard() {
         mentor: profileData.mentor || "",
       }));
 
-      setDashboardStats(
-        dashboardData.stats ||
-        dashboardData.progress ||
-        null
+      const currentWeek = dashboardData.current_week || {};
+      const dailyItems = currentWeek.days || [];
+      setDashboardStats(currentWeek.progress || null);
+
+      const groupedTasks = Object.fromEntries(
+        WEEKDAYS.map((day) => [day, []])
       );
-
-      const dailyItems =
-        dashboardData.daily_submissions ||
-        dashboardData.daily_statuses ||
-        dashboardData.days ||
-        dashboardData.submissions ||
-        [];
-
-      const groupedTasks = { ...INITIAL_TASKS };
+      const groupedDays = {};
 
       dailyItems.forEach((item, index) => {
-        const rawDay = item.day || item.day_name || item.weekday;
-        const date = item.date ? new Date(`${item.date}T00:00:00`) : null;
-        const weekday = rawDay || (date ? DAY_NAMES[date.getDay()] : null);
-        const targetDay = WEEKDAYS.includes(weekday) ? weekday : WEEKDAYS[index];
+        const targetDay = item.day_of_week;
 
         if (!targetDay) return;
 
-        const status = String(item.status || "PENDING").toUpperCase();
-        const submissionId = item.submission_id ?? item.id;
+        const submission = item.submission;
+        const status = String(item.status || "MISSED").toUpperCase();
+        const submissionId = submission?.id;
+        groupedDays[targetDay] = item;
 
         groupedTasks[targetDay].push({
-          id: submissionId ?? `daily-${targetDay}-${index}`,
+          id: submissionId ?? `daily-${item.date}-${index}`,
           submissionId,
-          title: item.title || `${targetDay} submission`,
-          description: item.description || "",
+          date: item.date,
+          title: submission?.title || `Work for ${item.date}`,
+          description: submission?.description || item.review_feedback || "",
           assignedTo: profileData.name || "Student",
           assignedDay: targetDay,
-          completed: status === "COMPLETED" || status === "APPROVED",
-          locked: Boolean(submissionId),
-          proofName: submissionId ? "PDF proof" : null,
+          completed: status === "SUBMITTED" || status === "APPROVED",
+          locked: !item.can_submit,
+          proofName: submission?.proof_filename || null,
           proofType: submissionId ? "PDF" : null,
           proofUrl: submissionId ? String(submissionId) : null,
           status,
+          canSubmit: Boolean(item.can_submit),
+          canResubmit: Boolean(item.can_resubmit),
+          deadline: item.deadline,
+          reviewFeedback: item.review_feedback,
         });
       });
 
       setTasks(groupedTasks);
+      setDaysByName(groupedDays);
 
       try {
         const historyResult = await getStudentHistory({
@@ -864,12 +904,24 @@ export default function StudentDashboard() {
                 onSubmit={handleAssignTask}
                 className="space-y-2.5"
               >
+                {selectedDayData?.review_feedback && (
+                  <p className="text-sm font-medium text-orange-800">
+                    Mentor feedback: {selectedDayData.review_feedback}
+                  </p>
+                )}
+                {selectedDayData?.deadline && (
+                  <p className="text-sm text-slate-600">
+                    Available until{" "}
+                    {new Date(selectedDayData.deadline).toLocaleString()}
+                  </p>
+                )}
                 <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
 
                   <Input
-                    placeholder={`Submission title for ${selectedDay}...`}
+                    placeholder={`Submission title for ${selectedDayData?.date || selectedDay}...`}
                     value={newTaskTitle}
                     onChange={(e) => setNewTaskTitle(e.target.value)}
+                    disabled={!canSubmitSelectedDay}
                     className="h-[58px] rounded-2xl border-0 bg-[#f2f1fa] px-5 text-base shadow-none placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-violet-200"
                   />
 
@@ -877,6 +929,7 @@ export default function StudentDashboard() {
                     placeholder="Description"
                     value={newTaskDescription}
                     onChange={(e) => setNewTaskDescription(e.target.value)}
+                    disabled={!canSubmitSelectedDay}
                     className="h-[58px] rounded-2xl border-0 bg-[#f2f1fa] px-5 text-base shadow-none placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-violet-200"
                   />
 
@@ -885,22 +938,31 @@ export default function StudentDashboard() {
                       className="flex h-[58px] cursor-pointer items-center justify-center rounded-2xl border-2 border-violet-200 bg-violet-50 px-4 text-sm font-semibold text-violet-800"
                     >
                       <Paperclip className="mr-1.5 h-4 w-4" />
-                      {newTaskFile ? newTaskFile.name : "Choose PDF"}
+                      {newTaskFile
+                        ? newTaskFile.name
+                        : selectedDayData?.can_resubmit
+                          ? "Choose replacement PDF"
+                          : "Choose PDF"}
                       <input
                         type="file"
                         accept=".pdf,application/pdf"
                         className="hidden"
+                        disabled={!canSubmitSelectedDay}
                         onChange={(e) => setNewTaskFile(e.target.files?.[0] || null)}
                       />
                     </Label>
 
                     <Button
                       type="submit"
-                      disabled={isSubmittingConfirm}
+                      disabled={isSubmittingConfirm || !canSubmitSelectedDay}
                       className="h-[58px] shrink-0 rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-500 px-6 text-base font-semibold text-white shadow-sm transition-all hover:from-violet-700 hover:to-fuchsia-600"
                     >
                       <Plus className="mr-1.5 h-4 w-4" />
-                      {isSubmittingConfirm ? "Submitting..." : "Submit"}
+                      {isSubmittingConfirm
+                        ? "Submitting..."
+                        : selectedDayData?.can_resubmit
+                          ? "Resubmit"
+                          : "Submit"}
                     </Button>
                   </div>
 
@@ -1038,7 +1100,7 @@ export default function StudentDashboard() {
 
                           </div>
 
-                        ) : (
+                        ) : task.canSubmit ? (
 
                           <Label className="flex cursor-pointer items-center gap-1.5 rounded-lg border-2 border-violet-200 bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-800 transition hover:border-violet-300 hover:bg-violet-100">
 
@@ -1048,7 +1110,7 @@ export default function StudentDashboard() {
 
                             <input
                               type="file"
-                              accept=".pdf,.zip,.doc,.docx,.txt,.png,.jpg,.jpeg"
+                              accept=".pdf,application/pdf"
                               onChange={(e) =>
                                 triggerFileUploadConfirm(
                                   task.id,
@@ -1059,6 +1121,12 @@ export default function StudentDashboard() {
                             />
 
                           </Label>
+
+                        ) : (
+                          <Pill className="border-slate-200 bg-slate-100 text-slate-600">
+                            {statusLabel[task.status] || task.status}
+                          </Pill>
+
                         )}
 
                       </div>

@@ -21,7 +21,11 @@ from app.models.User import User
 from app.models.mentor import Mentor
 from app.models.student import Student
 from app.models.student_mentor import StudentMentor
-from app.models.student_submission import StudentSubmission
+from app.models.student_submission import (
+    StudentDayExtension,
+    StudentSubmission,
+    StudentSubmissionAttempt,
+)
 from app.services import student_service
 
 
@@ -102,6 +106,20 @@ class StudentDashboardEndpointTests(unittest.TestCase):
         self.db.commit()
         return submission
 
+    def _add_mentor(self) -> Mentor:
+        mentor_user = User(
+            name="Assigned Mentor",
+            email="mentor@rajalakshmi.edu.in",
+            password_hash="unused",
+            role="mentor",
+        )
+        self.db.add(mentor_user)
+        self.db.flush()
+        mentor = Mentor(user_id=mentor_user.id, designation="Professor")
+        self.db.add(mentor)
+        self.db.commit()
+        return mentor
+
     def test_dashboard_returns_weekdays_through_today_and_progress(self):
         self._add_submission(date(2026, 11, 23))
 
@@ -177,17 +195,7 @@ class StudentDashboardEndpointTests(unittest.TestCase):
         self.assertEqual(dashboard["current_week"]["days"][2]["status"], "submitted")
 
     def test_daily_submission_records_the_current_mentor(self):
-        mentor_user = User(
-            name="Assigned Mentor",
-            email="mentor@rajalakshmi.edu.in",
-            password_hash="unused",
-            role="mentor",
-        )
-        self.db.add(mentor_user)
-        self.db.flush()
-        mentor = Mentor(user_id=mentor_user.id, designation="Professor")
-        self.db.add(mentor)
-        self.db.flush()
+        mentor = self._add_mentor()
         self.db.add(
             StudentMentor(
                 student_id=self.student_record.id,
@@ -204,6 +212,204 @@ class StudentDashboardEndpointTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["data"]["mentor"], "Assigned Mentor")
+
+    def test_past_submission_requires_and_accepts_mentor_extension(self):
+        payload = {
+            "title": "Monday progress",
+            "description": "Completed the extended work.",
+            "submission_date": "2026-11-24",
+        }
+        files = {"file": ("proof.pdf", b"pdf content", "application/pdf")}
+
+        rejected = self.client.post(
+            "/api/v1/student/submissions",
+            data=payload,
+            files=files,
+        )
+        self.assertEqual(rejected.status_code, 409)
+
+        mentor = self._add_mentor()
+        self.db.add(
+            StudentDayExtension(
+                student_id=self.student_record.id,
+                submission_date=date(2026, 11, 24),
+                deadline_at=(
+                    datetime.now(timezone.utc) + timedelta(hours=24)
+                ).replace(tzinfo=None),
+                granted_by=mentor.id,
+                reason="One-day extension",
+            )
+        )
+        self.db.commit()
+
+        dashboard = self.client.get("/api/v1/student/dashboard")
+        extended_day = next(
+            day
+            for day in dashboard.json()["data"]["current_week"]["days"]
+            if day["date"] == "2026-11-24"
+        )
+        self.assertEqual(extended_day["status"], "open")
+        self.assertTrue(extended_day["can_submit"])
+        self.assertIsNotNone(extended_day["deadline"])
+
+        accepted = self.client.post(
+            "/api/v1/student/submissions",
+            data=payload,
+            files=files,
+        )
+
+        self.assertEqual(accepted.status_code, 201)
+        self.assertEqual(
+            accepted.json()["data"]["submission_date"],
+            "2026-11-24",
+        )
+        self.assertEqual(accepted.json()["data"]["attempt_number"], 1)
+
+    def test_resubmission_requires_active_mentor_request_and_keeps_attempts(self):
+        submission = self._add_submission(date(2026, 11, 24))
+        original_proof = (
+            Path(self.temp_upload_directory.name) / "2026-11-24.pdf"
+        )
+        original_proof.write_bytes(b"original pdf")
+        submission.status = "REVISION_REQUIRED"
+        submission.review_feedback = "Please correct the proof."
+        submission.resubmit_until = (
+            datetime.now(timezone.utc) + timedelta(hours=24)
+        ).replace(tzinfo=None)
+        self.db.add(
+            StudentSubmissionAttempt(
+                submission_id=submission.id,
+                attempt_number=1,
+                title=submission.title,
+                description=submission.description,
+                proof_filename=submission.proof_filename,
+                proof_storage_name=submission.proof_storage_name,
+                submitted_at=submission.submitted_at,
+                status="REVISION_REQUIRED",
+                review_feedback=submission.review_feedback,
+                resubmit_until=submission.resubmit_until,
+            )
+        )
+        self.db.commit()
+
+        response = self.client.post(
+            f"/api/v1/student/submissions/{submission.id}/resubmissions",
+            data={
+                "title": "Corrected Monday work",
+                "description": "Updated proof attached.",
+            },
+            files={"file": ("corrected.pdf", b"updated pdf", "application/pdf")},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        data = response.json()["data"]
+        self.assertEqual(data["submission_date"], "2026-11-24")
+        self.assertEqual(data["attempt_number"], 2)
+        self.assertEqual(data["status"], "SUBMITTED")
+        self.assertIsNone(data["review_feedback"])
+
+        self.db.expire_all()
+        attempts = (
+            self.db.query(StudentSubmissionAttempt)
+            .filter(
+                StudentSubmissionAttempt.submission_id == submission.id
+            )
+            .order_by(StudentSubmissionAttempt.attempt_number)
+            .all()
+        )
+        self.assertEqual([attempt.attempt_number for attempt in attempts], [1, 2])
+        self.assertEqual(attempts[0].status, "REVISION_REQUIRED")
+        self.assertEqual(attempts[1].proof_filename, "corrected.pdf")
+        old_proof = self.client.get(
+            f"/api/v1/student/submissions/{submission.id}/proof"
+            "?attempt_number=1"
+        )
+        latest_proof = self.client.get(
+            f"/api/v1/student/submissions/{submission.id}/proof"
+        )
+        self.assertEqual(old_proof.content, b"original pdf")
+        self.assertEqual(latest_proof.content, b"updated pdf")
+
+    def test_expired_day_extension_does_not_reopen_submission(self):
+        mentor = self._add_mentor()
+        self.db.add(
+            StudentDayExtension(
+                student_id=self.student_record.id,
+                submission_date=date(2026, 11, 24),
+                deadline_at=(
+                    datetime.now(timezone.utc) - timedelta(seconds=1)
+                ).replace(tzinfo=None),
+                granted_by=mentor.id,
+            )
+        )
+        self.db.commit()
+
+        dashboard = self.client.get("/api/v1/student/dashboard")
+        extended_date = next(
+            day
+            for day in dashboard.json()["data"]["current_week"]["days"]
+            if day["date"] == "2026-11-24"
+        )
+        rejected = self.client.post(
+            "/api/v1/student/submissions",
+            data={
+                "title": "Late work",
+                "description": "The extension has expired.",
+                "submission_date": "2026-11-24",
+            },
+            files={"file": ("late.pdf", b"pdf content", "application/pdf")},
+        )
+
+        self.assertEqual(extended_date["status"], "missed")
+        self.assertFalse(extended_date["can_submit"])
+        self.assertEqual(rejected.status_code, 409)
+
+    def test_expired_resubmission_window_is_rejected(self):
+        submission = self._add_submission(date(2026, 11, 24))
+        submission.status = "REVISION_REQUIRED"
+        submission.resubmit_until = (
+            datetime.now(timezone.utc) - timedelta(seconds=1)
+        ).replace(tzinfo=None)
+        self.db.commit()
+
+        response = self.client.post(
+            f"/api/v1/student/submissions/{submission.id}/resubmissions",
+            data={
+                "title": "Late correction",
+                "description": "This should be rejected.",
+            },
+            files={"file": ("late.pdf", b"pdf content", "application/pdf")},
+        )
+
+        self.assertEqual(response.status_code, 409)
+
+    def test_dashboard_exposes_revision_state_feedback_and_deadline(self):
+        submission = self._add_submission(date(2026, 11, 24))
+        submission.status = "REVISION_REQUIRED"
+        submission.review_feedback = "Please include the missing page."
+        submission.resubmit_until = (
+            datetime.now(timezone.utc) + timedelta(hours=24)
+        ).replace(tzinfo=None)
+        self.db.commit()
+
+        response = self.client.get("/api/v1/student/dashboard")
+        days = response.json()["data"]["current_week"]["days"]
+        monday_or_tuesday = next(
+            day for day in days if day["date"] == "2026-11-24"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(monday_or_tuesday["status"], "resubmission_open")
+        self.assertTrue(monday_or_tuesday["can_resubmit"])
+        self.assertEqual(
+            monday_or_tuesday["review_feedback"],
+            "Please include the missing page.",
+        )
+        self.assertIsNotNone(monday_or_tuesday["deadline"])
+        self.assertEqual(
+            response.json()["data"]["current_week"]["progress"]["completed_days"],
+            0,
+        )
 
     def test_history_returns_week_summary_filtered_by_month_year_and_week(self):
         self._add_submission(date(2026, 11, 23))

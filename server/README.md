@@ -21,11 +21,30 @@ student cookie.
 - `GET /profile` and `PATCH /profile` continue to read and update the student
   profile.
 - `POST /submissions` accepts `multipart/form-data` fields `title`,
-  `description`, and `file` (PDF, up to 10 MB). A student may submit once on a
-  weekday in the `Asia/Kolkata` timezone. The day locks after its submission;
-  submission is unavailable on weekends. Repeated or closed-day submissions
-  return `409 Conflict`. Docker persists uploaded proofs in the
-  `student_uploads` volume.
+  `description`, and `file` (PDF, up to 10 MB). An optional
+  `submission_date=YYYY-MM-DD` allows a past-date submission only when an
+  active mentor-granted extension exists for that student and date. The current
+  date remains open on weekdays; future dates and unextended past dates are
+  rejected.
+- `POST /submissions/{submission_id}/resubmissions` accepts the same multipart
+  fields and creates a new attempt for the original submission date only while
+  the submission is in `REVISION_REQUIRED` state and its `resubmit_until`
+  deadline has not expired. Attempts retain their own proof and review
+  information; the regular proof URL serves the latest attempt, while
+  `?attempt_number=N` downloads a specific attempt.
+- The dashboard exposes per-day `can_submit`, `can_resubmit`, `deadline`,
+  review feedback, attempt number, and the statuses `resubmission_open`,
+  `revision_required`, and `revision_overdue`. Days awaiting revision do not
+  count as completed. Docker persists uploaded proofs in the `student_uploads`
+  volume.
+
+The mentor API is not yet active. Its future review/extension actions must set
+`StudentSubmission.status`, `review_feedback`, and `resubmit_until` for a
+revision request, or create/update a `StudentDayExtension` for an unsubmitted
+day. Student APIs will only honor those persisted mentor grants; they do not
+provide a student-accessible way to grant or extend a deadline. Store deadline
+timestamps as naive UTC in these `DateTime` columns; API responses expose them
+as UTC timestamps.
 - `GET /history?year=2026&month=11&week=48` returns weekly statistics for
   completed weeks that have at least one submission. `year` and `month` are
   required; `week` is an optional ISO week number. Weeks are assigned to the
@@ -44,6 +63,39 @@ Dashboard day entries contain `date`, `day_of_week`, `status`, and `submission`
 
 The old task-based tables and student `GET /tasks`, `POST
 /tasks/{task_id}/submissions`, and `GET /progress` routes have been removed.
+
+## Startup demo database
+
+Every API startup drops and recreates the database tables, then seeds a student,
+a mentor, their assignment, weekday submissions from the previous month through
+yesterday, and a downloadable dummy PDF proof. This intentionally deletes all
+existing database data; only use this startup flow with a disposable test
+database, never a database containing data you need to keep.
+
+Demo logins:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Student | `student@rajalakshmi.edu.in` | `Student@123` |
+| Mentor | `mentor@rajalakshmi.edu.in` | `Mentor@123` |
+
+The API prints the demo proof's relative URL on startup. It is also available
+through the normal `/api/v1/student/submissions/{submission_id}/proof`
+endpoint. The current date is left unseeded so a weekday submission can be
+tested manually.
+
+To temporarily seed today's demo submission as `REVISION_REQUIRED` with a
+24-hour resubmission window, set the environment flag before starting Compose:
+
+```powershell
+$env:DEMO_RESUBMISSION_ENABLED = "true"
+docker compose up --build
+```
+
+The startup output prints the demo resubmission URL. This mode replaces the
+normal open-today sample with a synthetic mentor review so the student frontend
+can exercise its resubmit flow. Set the flag to `"false"` and restart to return
+to the normal seed.
 
 ## Full Docker stack
 

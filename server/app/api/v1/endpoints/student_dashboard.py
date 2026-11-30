@@ -1,4 +1,5 @@
 from pathlib import Path as FilePath
+from datetime import date
 
 from fastapi import (
     APIRouter,
@@ -34,6 +35,7 @@ from app.schemas.student_submission import (
 )
 from app.services.student_service import (
     create_student_submission,
+    create_student_resubmission,
     fetch_student_history,
     fetch_student_profile,
     get_student_dashboard_data,
@@ -44,6 +46,34 @@ from app.services.student_service import (
 
 router = APIRouter(prefix="/student", tags=["student"])
 MAX_SUBMISSION_FILE_BYTES = 10 * 1024 * 1024
+
+
+def _clean_submission_text(title: str, description: str) -> tuple[str, str]:
+    cleaned_title = title.strip()
+    cleaned_description = description.strip()
+    if not cleaned_title or not cleaned_description:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Title and description cannot be empty or whitespace.",
+        )
+    return cleaned_title, cleaned_description
+
+
+async def _read_pdf_upload(file: UploadFile) -> bytes:
+    filename = (file.filename or "").strip()
+    if not filename or FilePath(filename).suffix.lower() != ".pdf":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A PDF proof file is required.",
+        )
+
+    file_bytes = await file.read(MAX_SUBMISSION_FILE_BYTES + 1)
+    if len(file_bytes) > MAX_SUBMISSION_FILE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="File size exceeds the 10 MB limit.",
+        )
+    return file_bytes
 
 
 @router.get("/dashboard", response_model=StudentDashboardResponse)
@@ -107,35 +137,58 @@ async def post_student_submission(
     title: str = Form(..., min_length=1, max_length=200),
     description: str = Form(..., min_length=1, max_length=5000),
     file: UploadFile = File(...),
+    submission_date: date | None = Form(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(_require_student),
 ) -> StudentSubmissionResponse:
-    cleaned_title = title.strip()
-    cleaned_description = description.strip()
-    if not cleaned_title or not cleaned_description:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Title and description cannot be empty or whitespace.",
-        )
-
-    filename = (file.filename or "").strip()
-    if not filename or FilePath(filename).suffix.lower() != ".pdf":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A PDF proof file is required.",
-        )
-
     try:
-        file_bytes = await file.read(MAX_SUBMISSION_FILE_BYTES + 1)
-        if len(file_bytes) > MAX_SUBMISSION_FILE_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail="File size exceeds the 10 MB limit.",
-            )
-
+        cleaned_title, cleaned_description = _clean_submission_text(
+            title,
+            description,
+        )
+        file_bytes = await _read_pdf_upload(file)
         submission = create_student_submission(
             db=db,
             student=current_user,
+            title=cleaned_title,
+            description=cleaned_description,
+            file=file,
+            file_bytes=file_bytes,
+            submission_date=submission_date,
+        )
+    finally:
+        await file.close()
+
+    validated_data = StudentSubmissionData.model_validate(submission)
+    return StudentSubmissionResponse(
+        success=True,
+        data=validated_data,
+    )
+
+
+@router.post(
+    "/submissions/{submission_id}/resubmissions",
+    response_model=StudentSubmissionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def post_student_resubmission(
+    submission_id: int = Path(..., gt=0),
+    title: str = Form(..., min_length=1, max_length=200),
+    description: str = Form(..., min_length=1, max_length=5000),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_require_student),
+) -> StudentSubmissionResponse:
+    try:
+        cleaned_title, cleaned_description = _clean_submission_text(
+            title,
+            description,
+        )
+        file_bytes = await _read_pdf_upload(file)
+        submission = create_student_resubmission(
+            db=db,
+            student=current_user,
+            submission_id=submission_id,
             title=cleaned_title,
             description=cleaned_description,
             file=file,
@@ -147,6 +200,7 @@ async def post_student_submission(
     validated_data = StudentSubmissionData.model_validate(submission)
     return StudentSubmissionResponse(
         success=True,
+        message="Resubmission submitted successfully.",
         data=validated_data,
     )
 
@@ -173,6 +227,7 @@ def get_student_history(
 @router.get("/submissions/{submission_id}/proof")
 def get_student_submission_proof(
     submission_id: int = Path(..., gt=0),
+    attempt_number: int | None = Query(default=None, ge=1),
     db: Session = Depends(get_db),
     current_user: User = Depends(_require_student),
 ) -> FileResponse:
@@ -180,6 +235,7 @@ def get_student_submission_proof(
         db=db,
         student=current_user,
         submission_id=submission_id,
+        attempt_number=attempt_number,
     )
     return FileResponse(
         path=proof_path,
