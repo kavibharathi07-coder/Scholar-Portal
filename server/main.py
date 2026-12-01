@@ -12,7 +12,7 @@ from app.core.rate_limiter import limiter, rate_limit_exceeded_handler
 
 from app.api.v1.api import api_router
 from app.core.config import settings
-from app.db.session import engine
+from app.db.session import engine, init_db
 from app.db.seed import seed_database_if_empty
 
 
@@ -22,10 +22,20 @@ async def lifespan(app: FastAPI):
     print(f"Environment: {settings.ENVIRONMENT}")
     print(f"Debug mode: {settings.DEBUG}")
     print(f"Docs available at: http://{settings.HOST}:{settings.PORT}/api/docs")
-    #seed_database_if_empty(engine)
-    # Manual development-only seed; run it explicitly, not during normal startup.
-    from app.db.seed_development_data import seed_development_database
-    seed_development_database(engine)
+    if settings.SEED_DEVELOPMENT_DATA:
+        from app.db.seed_development_data import seed_development_database
+
+        summary = seed_development_database(engine)
+        print(f"Development seed summary: {summary}")
+    elif settings.ENVIRONMENT.strip().lower() in {
+        "development",
+        "dev",
+        "docker",
+        "test",
+    }:
+        seed_database_if_empty(engine)
+    else:
+        init_db()
     yield
     print(f"Shutting down {settings.APP_NAME}")
 
