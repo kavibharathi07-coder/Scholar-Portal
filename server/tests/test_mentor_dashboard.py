@@ -12,12 +12,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.api.v1.endpoints.mentor import router as mentor_router
-from app.api.v1.endpoints.notification import router as notification_router
 from app.core.config import settings
 from app.db.session import Base, get_db
 from app.models.User import User
 from app.models.mentor import Mentor
-from app.models.notification import Notification
 from app.models.student import Student
 from app.models.student_mentor import StudentMentor, StudentMentorHistory
 from app.models.student_submission import (
@@ -96,7 +94,6 @@ class MentorDashboardEndpointTests(unittest.TestCase):
 
         app = FastAPI()
         app.include_router(mentor_router, prefix="/api/v1")
-        app.include_router(notification_router, prefix="/api/v1")
 
         def override_db():
             with Session(self.engine) as db:
@@ -326,7 +323,7 @@ class MentorDashboardEndpointTests(unittest.TestCase):
         self.assertIsNone(history.json()["data"][0]["unassigned_at"])
         self.assertIsNotNone(history.json()["data"][1]["unassigned_at"])
 
-    def test_rejection_with_resubmission_sets_deadline_and_notifies_student(self):
+    def test_rejection_with_resubmission_sets_deadline(self):
         response = self.client.patch(
             f"/api/v1/mentor/submissions/{self.submission.id}/review",
             json={
@@ -343,16 +340,6 @@ class MentorDashboardEndpointTests(unittest.TestCase):
         deadline = datetime.fromisoformat(result["resubmit_until"])
         self.assertGreater(deadline, datetime.now(timezone.utc))
 
-        dashboard = self.student_client.get("/api/v1/notifications?unread_only=true")
-        self.assertEqual(dashboard.status_code, 200)
-        self.assertEqual(len(dashboard.json()["data"]), 1)
-        notification_id = dashboard.json()["data"][0]["id"]
-
-        marked = self.student_client.patch(
-            f"/api/v1/notifications/{notification_id}/read"
-        )
-        self.assertEqual(marked.status_code, 200)
-
         with Session(self.engine) as db:
             submission = db.get(StudentSubmission, self.submission.id)
             attempt = (
@@ -365,12 +352,6 @@ class MentorDashboardEndpointTests(unittest.TestCase):
             )
             self.assertEqual(submission.status, "REVISION_REQUIRED")
             self.assertEqual(attempt.status, "REVISION_REQUIRED")
-            self.assertEqual(
-                db.query(Notification)
-                .filter_by(recipient_user_id=self.submitted_student_user.id)
-                .count(),
-                1,
-            )
 
     def test_rejected_review_requires_feedback(self):
         response = self.client.patch(

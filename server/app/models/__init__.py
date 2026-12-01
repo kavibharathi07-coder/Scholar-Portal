@@ -1,6 +1,5 @@
 from app.models.User import User
 from app.models.mentor import Mentor
-from app.models.notification import Notification
 from app.models.student import Student
 from app.models.student_mentor import StudentMentor, StudentMentorHistory
 from app.models.student_submission import (
@@ -11,7 +10,6 @@ from app.models.student_submission import (
 
 __all__ = [
     "Mentor",
-    "Notification",
     "Student",
     "StudentMentor",
     "StudentMentorHistory",

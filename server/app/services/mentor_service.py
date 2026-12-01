@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from fastapi import HTTPException, status
@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models.User import User
 from app.models.mentor import Mentor
-from app.models.notification import Notification
 from app.models.student import Student
 from app.models.student_mentor import StudentMentor, StudentMentorHistory
 from app.models.student_submission import (
@@ -677,7 +676,7 @@ def review_submission(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Submission not found.",
         )
-    student = _get_assigned_student(db, mentor, submission.student_id)
+    _get_assigned_student(db, mentor, submission.student_id)
     now = _utc_now()
 
     if review.decision == ReviewDecision.ACCEPTED:
@@ -721,30 +720,6 @@ def review_submission(
     current_attempt.reviewed_at = now
     current_attempt.resubmit_until = submission.resubmit_until
 
-    label = (
-        "accepted"
-        if review.decision == ReviewDecision.ACCEPTED
-        else "rejected"
-    )
-    notification_message = (
-        f"Your work for {submission.submission_date.isoformat()} was {label}."
-    )
-    if review.feedback:
-        notification_message = f"{notification_message} Feedback: {review.feedback}"
-    if allow_resubmission and submission.resubmit_until:
-        notification_message = (
-            f"{notification_message} You may resubmit until "
-            f"{submission.resubmit_until.replace(tzinfo=timezone.utc).isoformat()}."
-        )
-    db.add(
-        Notification(
-            recipient_user_id=student.user_id,
-            submission_id=submission.id,
-            event_type=f"SUBMISSION_{review.decision.value}",
-            message=notification_message,
-            created_at=now,
-        )
-    )
     try:
         db.commit()
         db.refresh(submission)
@@ -761,57 +736,3 @@ def review_submission(
         "resubmit_until": _api_datetime(submission.resubmit_until),
         "reviewed_at": _api_datetime(submission.reviewed_at),
     }
-
-
-def list_notifications(
-    db: Session,
-    user: User,
-    limit: int,
-    unread_only: bool,
-) -> list[dict]:
-    query = db.query(Notification).filter(
-        Notification.recipient_user_id == user.id
-    )
-    if unread_only:
-        query = query.filter(Notification.read_at.is_(None))
-    rows = (
-        query.order_by(Notification.created_at.desc(), Notification.id.desc())
-        .limit(limit)
-        .all()
-    )
-    return [
-        {
-            "id": item.id,
-            "event_type": item.event_type,
-            "message": item.message,
-            "submission_id": item.submission_id,
-            "created_at": _api_datetime(item.created_at),
-            "read_at": _api_datetime(item.read_at),
-        }
-        for item in rows
-    ]
-
-
-def mark_notification_read(
-    db: Session,
-    user: User,
-    notification_id: int,
-) -> datetime:
-    notification = (
-        db.query(Notification)
-        .filter(
-            Notification.id == notification_id,
-            Notification.recipient_user_id == user.id,
-        )
-        .first()
-    )
-    if notification is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Notification not found.",
-        )
-    if notification.read_at is None:
-        notification.read_at = _utc_now()
-        db.commit()
-        db.refresh(notification)
-    return _api_datetime(notification.read_at)
