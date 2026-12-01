@@ -15,3 +15,4 @@ export function Progress({ value = 0, className = "", ...props }) {
     </div>
   );
 }
+
