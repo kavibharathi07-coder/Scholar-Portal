@@ -1,6 +1,6 @@
 from typing import List, Literal
 
-from pydantic import AnyHttpUrl, validator
+from pydantic import AliasChoices, AnyHttpUrl, Field, validator
 from pydantic.functional_validators import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     ENVIRONMENT: str = "development"
     DEMO_RESUBMISSION_ENABLED: bool = False
+    SEED_DEVELOPMENT_DATA: bool = False
+    SEED_ALLOW_REMOTE_DATABASE: bool = False
 
     # ALLOWED EMAIL DOMAINS
     ALLOWED_EMAIL_DOMAINS: List[str] = ["rajalakshmi.edu.in"]
@@ -39,7 +41,10 @@ class Settings(BaseSettings):
     OAUTH_ENABLED_PROVIDERS: List[str] = ["google"]
     
     # Database Configuration
-    DATABASE_URI: str ="postgresql+psycopg://postgres:postgres@localhost:5432/scholar_db"
+    DATABASE_URI: str = Field(
+        default="postgresql+psycopg://postgres:postgres@localhost:5432/scholar_db",
+        validation_alias=AliasChoices("DATABASE_URI", "DATABASE_URL"),
+    )
     DB_ECHO: bool = False
 
     # Redis / Celery Configuration
@@ -118,6 +123,24 @@ class Settings(BaseSettings):
         if isinstance(v, str):
             return [i.strip() for i in v.split(",")]
         return v
+
+    @field_validator("DATABASE_URI", mode="before")
+    @classmethod
+    def normalize_postgres_url(cls, value):
+        if isinstance(value, str):
+            if value.startswith("postgres://"):
+                return value.replace(
+                    "postgres://",
+                    "postgresql+psycopg://",
+                    1,
+                )
+            if value.startswith("postgresql://"):
+                return value.replace(
+                    "postgresql://",
+                    "postgresql+psycopg://",
+                    1,
+                )
+        return value
 
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", case_sensitive=True, extra="ignore"

@@ -27,8 +27,10 @@ from app.services.student_service import UPLOAD_DIRECTORY
 
 START_DATE = date(2026, 9, 1)
 APP_TIMEZONE = ZoneInfo("Asia/Kolkata")
-DEFAULT_PROOF_FILE = Path(
-    r"D:\Downloads\ScholoarsProgram weekly report (1).pdf"
+DEFAULT_PROOF_FILE = (
+    Path(__file__).resolve().parents[2]
+    / "seed_assets"
+    / "weekly-report.pdf"
 )
 
 STUDENT_EMAILS = (
@@ -76,10 +78,15 @@ def _validate_development_database(bind: Engine) -> None:
 
     host = bind.url.host
     local_hosts = {"localhost", "127.0.0.1", "::1", "postgres"}
-    if host and host.lower() not in local_hosts:
+    if (
+        host
+        and host.lower() not in local_hosts
+        and not settings.SEED_ALLOW_REMOTE_DATABASE
+    ):
         raise RuntimeError(
-            "Refusing to seed a non-local database host. "
-            "Use a local development database."
+            "Refusing to seed a non-local database host. For a dedicated "
+            "development/staging database, explicitly set "
+            "SEED_ALLOW_REMOTE_DATABASE=true."
         )
 
 

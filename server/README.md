@@ -109,6 +109,23 @@ The default PostgreSQL database is `scholar_db`. Set values in the root `.env`
 file to override the compose defaults. Never commit `.env` files or production
 credentials.
 
+## Render development seeding
+
+The Docker image includes the supplied proof at
+`server/seed_assets/weekly-report.pdf`. Render's `DATABASE_URL` is accepted and
+normalized for the installed psycopg 3 driver. The Docker start command listens
+on Render's `PORT`.
+
+Only enable the development dataset on a dedicated, non-production Render
+service with its own development database. Set `ENVIRONMENT=development`,
+`SEED_DEVELOPMENT_DATA=true`, and `SEED_ALLOW_REMOTE_DATABASE=true` in that
+service's environment. Seeding is idempotent and runs when the service starts;
+leave it enabled if the service uses an ephemeral filesystem so the proof file
+is copied into the upload directory after each restart. For persistence of
+student uploads, mount a Render disk at `/app/uploads`.
+
+Do not enable these seed flags on a production service or production database.
+
 For password-reset email, set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
 `SMTP_PASSWORD`, and optionally `SMTP_FROM` in the repository-root `.env` file.
 For Gmail, use an app password. Compose passes these settings to the API
