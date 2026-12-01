@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.models.User import User
 from app.models.mentor import Mentor
 from app.models.student import Student
-from app.models.student_mentor import StudentMentor
+from app.models.student_mentor import StudentMentor, StudentMentorHistory
 from app.models.student_submission import (
     StudentSubmission,
     StudentSubmissionAttempt,
@@ -70,7 +70,72 @@ def reset_and_seed_database(bind: Engine) -> None:
     """Replace all database rows with demo accounts and student activity."""
     Base.metadata.drop_all(bind=bind)
     Base.metadata.create_all(bind=bind)
+    _seed_demo_data(bind)
 
+
+def seed_database_if_empty(bind: Engine) -> None:
+    """Create tables and seed demo records only for a new, empty database."""
+    Base.metadata.create_all(bind=bind)
+    with Session(bind=bind) as db:
+        has_users = db.query(User.id).first() is not None
+    if not has_users:
+        _seed_demo_data(bind)
+    else:
+        _backfill_active_assignment_history(bind)
+
+
+def _backfill_active_assignment_history(bind: Engine) -> None:
+    with Session(bind=bind) as db, db.begin():
+        assignments = (
+            db.query(StudentMentor)
+            .order_by(
+                StudentMentor.student_id.asc(),
+                StudentMentor.assigned_at.desc(),
+                StudentMentor.mentor_id.desc(),
+            )
+            .all()
+        )
+        current_student_ids: set[int] = set()
+        migration_time = datetime.now(timezone.utc).replace(tzinfo=None)
+        for assignment in assignments:
+            mentor = db.get(Mentor, assignment.mentor_id)
+            if mentor is None or mentor.user is None:
+                db.delete(assignment)
+                continue
+            history = (
+                db.query(StudentMentorHistory)
+                .filter(
+                    StudentMentorHistory.student_id == assignment.student_id,
+                    StudentMentorHistory.mentor_id == assignment.mentor_id,
+                    StudentMentorHistory.assigned_at == assignment.assigned_at,
+                )
+                .first()
+            )
+            if history is None:
+                history = StudentMentorHistory(
+                    student_id=assignment.student_id,
+                    mentor_id=assignment.mentor_id,
+                    mentor_email=mentor.user.email.lower(),
+                    assigned_at=assignment.assigned_at,
+                )
+                db.add(history)
+
+            if assignment.student_id in current_student_ids:
+                history.unassigned_at = history.unassigned_at or migration_time
+                db.delete(assignment)
+            else:
+                current_student_ids.add(assignment.student_id)
+                history.unassigned_at = None
+
+    active_assignment_index = next(
+        index
+        for index in StudentMentor.__table__.indexes
+        if index.name == "uq_student_mentor_one_active"
+    )
+    active_assignment_index.create(bind=bind, checkfirst=True)
+
+
+def _seed_demo_data(bind: Engine) -> None:
     today = _current_local_date()
     first_of_month = today.replace(day=1)
     first_of_previous_month = (first_of_month - timedelta(days=1)).replace(day=1)
@@ -117,6 +182,15 @@ def reset_and_seed_database(bind: Engine) -> None:
             StudentMentor(
                 student_id=student.id,
                 mentor_id=mentor.id,
+                assigned_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            )
+        )
+        db.add(
+            StudentMentorHistory(
+                student_id=student.id,
+                mentor_id=mentor.id,
+                mentor_email=MENTOR_EMAIL,
+                assigned_at=datetime.now(timezone.utc).replace(tzinfo=None),
             )
         )
 
@@ -204,7 +278,7 @@ def reset_and_seed_database(bind: Engine) -> None:
     UPLOAD_DIRECTORY.mkdir(parents=True, exist_ok=True)
     (UPLOAD_DIRECTORY / DEMO_PROOF_STORAGE_NAME).write_bytes(_build_demo_pdf())
 
-    print("Demo database reset and seeded.")
+    print("Demo database seeded.")
     print(f"Student: {STUDENT_EMAIL} / {STUDENT_PASSWORD}")
     print(f"Mentor:  {MENTOR_EMAIL} / {MENTOR_PASSWORD}")
     print(
