@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,6 +15,7 @@ from app.db.seed import (
     STUDENT_EMAIL,
     STUDENT_PASSWORD,
     reset_and_seed_database,
+    seed_database_if_empty,
 )
 from app.models.User import User
 from app.models.mentor import Mentor
@@ -62,7 +64,20 @@ class DatabaseSeedTests(unittest.TestCase):
             self.assertTrue(mentor_user.check_password(MENTOR_PASSWORD))
             self.assertEqual(assignment.student_id, student.id)
             self.assertEqual(assignment.mentor_id, mentor.id)
-            self.assertGreaterEqual(len(submissions), 20)
+            today = _current_local_date()
+            first_day = (
+                today.replace(day=1) - timedelta(days=1)
+            ).replace(day=1)
+            expected_submission_count = 0
+            submission_date = first_day
+            while submission_date < today:
+                if (
+                    submission_date.weekday() < 5
+                    and submission_date.weekday() != 2
+                ):
+                    expected_submission_count += 1
+                submission_date += timedelta(days=1)
+            self.assertEqual(len(submissions), expected_submission_count)
             self.assertTrue(
                 all(
                     submission.proof_storage_name == DEMO_PROOF_STORAGE_NAME
@@ -103,6 +118,28 @@ class DatabaseSeedTests(unittest.TestCase):
                 {user.email for user in users},
                 {STUDENT_EMAIL, MENTOR_EMAIL},
             )
+
+    def test_startup_seed_does_not_replace_existing_database_rows(self):
+        proof_directory = Path(self.temp_directory.name)
+        with patch("app.db.seed.UPLOAD_DIRECTORY", proof_directory):
+            seed_database_if_empty(self.engine)
+            with Session(self.engine) as db:
+                db.add(
+                    User(
+                        name="Persisted User",
+                        email="persisted@rajalakshmi.edu.in",
+                        password_hash="unused",
+                        role="student",
+                    )
+                )
+                db.commit()
+            seed_database_if_empty(self.engine)
+
+        with Session(self.engine) as db:
+            emails = {user.email for user in db.scalars(select(User)).all()}
+            self.assertIn("persisted@rajalakshmi.edu.in", emails)
+            self.assertIn(STUDENT_EMAIL, emails)
+            self.assertIn(MENTOR_EMAIL, emails)
 
     def test_optional_demo_resubmission_is_seeded_for_frontend_testing(self):
         proof_directory = Path(self.temp_directory.name)

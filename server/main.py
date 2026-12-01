@@ -13,7 +13,7 @@ from app.core.rate_limiter import limiter, rate_limit_exceeded_handler
 from app.api.v1.api import api_router
 from app.core.config import settings
 from app.db.session import engine
-from app.db.seed import reset_and_seed_database
+from app.db.seed import seed_database_if_empty
 
 
 @asynccontextmanager
@@ -22,8 +22,7 @@ async def lifespan(app: FastAPI):
     print(f"Environment: {settings.ENVIRONMENT}")
     print(f"Debug mode: {settings.DEBUG}")
     print(f"Docs available at: http://{settings.HOST}:{settings.PORT}/api/docs")
-    print("WARNING: replacing all database data with demo seed data.")
-    reset_and_seed_database(engine)
+    seed_database_if_empty(engine)
     yield
     print(f"Shutting down {settings.APP_NAME}")
 
