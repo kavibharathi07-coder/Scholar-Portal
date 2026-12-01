@@ -152,26 +152,6 @@ class MentorStudentHistoryResponse(BaseModel):
     data: MentorStudentHistoryData
 
 
-class NotificationItem(BaseModel):
-    id: int = Field(..., gt=0)
-    event_type: str
-    message: str
-    submission_id: int | None = None
-    created_at: datetime
-    read_at: datetime | None = None
-
-
-class NotificationsResponse(BaseModel):
-    success: bool = True
-    data: list[NotificationItem]
-
-
-class MarkNotificationReadResponse(BaseModel):
-    success: bool = True
-    notification_id: int = Field(..., gt=0)
-    read_at: datetime
-
-
 class ReviewFeedbackOptionsResponse(BaseModel):
     success: bool = True
     data: list[str]
