@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+ from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
@@ -22,7 +22,10 @@ async def lifespan(app: FastAPI):
     print(f"Environment: {settings.ENVIRONMENT}")
     print(f"Debug mode: {settings.DEBUG}")
     print(f"Docs available at: http://{settings.HOST}:{settings.PORT}/api/docs")
-    seed_database_if_empty(engine)
+    #seed_database_if_empty(engine)
+    # Manual development-only seed; run it explicitly, not during normal startup.
+    from app.db.seed_development_data import seed_development_database
+    seed_development_database(engine)
     yield
     print(f"Shutting down {settings.APP_NAME}")
 
