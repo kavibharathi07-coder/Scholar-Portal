@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { logoutUser } from "../services/authService";
 import { mentorApi } from "../services/mentorApi";
 
 // =============================================================================
@@ -78,6 +80,10 @@ function getMondayOfIsoWeek(year, week) {
   const jan4Monday = getMondayOfDate(jan4);
   jan4Monday.setDate(jan4Monday.getDate() + (week - 1) * 7);
   return jan4Monday;
+}
+
+function getIsoWeeksInYear(year) {
+  return getIsoWeekInfo(new Date(year, 11, 28)).week;
 }
 
 function stepIsoWeek(year, week, deltaWeeks) {
@@ -1171,8 +1177,15 @@ const SCOPED_STYLES = `
 // =============================================================================
 
 export function MentorDashboard() {
+  const navigate = useNavigate();
+  const [signingOut, setSigningOut] = useState(false);
+
   // Navigation & Global State
-  const [activeTab, setActiveTab] = useState("overview"); // "overview" | "students"
+  const [activeTab, setActiveTab] = useState("overview"); // overview | students | history | profile
+  const currentIsoWeek = useMemo(() => getIsoWeekInfo(new Date()), []);
+  const [historyWeek, setHistoryWeek] = useState(currentIsoWeek);
+  const historyWeekInvalid = historyWeek.year > currentIsoWeek.year || (historyWeek.year === currentIsoWeek.year && historyWeek.week > currentIsoWeek.week) || historyWeek.week > getIsoWeeksInYear(historyWeek.year);
+  const [historySearch, setHistorySearch] = useState("");
   const [authError, setAuthError] = useState(null);
   const [toasts, setToasts] = useState([]);
 
@@ -1231,6 +1244,17 @@ export function MentorDashboard() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4200);
   }, []);
+
+  const handleSignOut = useCallback(async () => {
+    setSigningOut(true);
+    try {
+      await logoutUser();
+    } catch {
+      // Continue to the login page if the session already expired.
+    } finally {
+      navigate("/", { replace: true });
+    }
+  }, [navigate]);
 
   const handleApiAuthCheck = useCallback((err) => {
     if (err?.status === 401 || err?.status === 403) {
@@ -1363,7 +1387,7 @@ export function MentorDashboard() {
   }, [rosterSearchQuery, rosterPage, rosterLimit, handleApiAuthCheck]);
 
   useEffect(() => {
-    if (activeTab === "students") {
+    if (activeTab === "students" || activeTab === "history") {
       loadRoster();
     }
   }, [activeTab, loadRoster]);
@@ -1593,9 +1617,12 @@ export function MentorDashboard() {
             >
               Students Roster
             </button>
+            <button type="button" className={"mp-nav-tab " + (activeTab === "history" ? "is-active" : "")} onClick={() => setActiveTab("history")}>Work History</button>
+            <button type="button" className={"mp-nav-tab " + (activeTab === "profile" ? "is-active" : "")} onClick={() => setActiveTab("profile")}>Profile</button>
           </nav>
 
           <div className="mp-topbar-right">
+            <button type="button" className="mp-btn mp-btn-secondary mp-btn-sm" onClick={handleSignOut} disabled={signingOut}>{signingOut ? "Signing Out..." : "Sign Out"}</button>
             <button
               type="button"
               className="mp-icon-btn"
@@ -2205,6 +2232,50 @@ export function MentorDashboard() {
               </section>
             )}
           </>
+        ) : activeTab === "history" ? (
+          <section>
+            <div className="mp-header-row"><div><h1 className="mp-page-title">Student Work History</h1><p className="mp-page-sub">Choose an ISO week and student to review assigned, completed, and missed days.</p></div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <label htmlFor="mp-history-year">Year</label><input id="mp-history-year" className="mp-input mp-tabular" style={{ width: 94 }} type="number" min="2000" max={currentIsoWeek.year} value={historyWeek.year} onChange={(e) => setHistoryWeek((w) => ({ ...w, year: Number(e.target.value) || currentIsoWeek.year, week: Math.min(w.week, getIsoWeeksInYear(Number(e.target.value) || currentIsoWeek.year)) }))} />
+                <label htmlFor="mp-history-week">Week</label><input id="mp-history-week" className="mp-input mp-tabular" style={{ width: 76 }} type="number" min="1" max={getIsoWeeksInYear(historyWeek.year)} value={historyWeek.week} onChange={(e) => setHistoryWeek((w) => ({ ...w, week: Math.max(1, Math.min(getIsoWeeksInYear(w.year), Number(e.target.value) || 1)) }))} />
+                <div className="mp-search-wrap" style={{ width: 250 }}><span className="mp-search-icon"><Icon.Search /></span><input className="mp-input" type="search" placeholder="Search students..." value={historySearch} onChange={(e) => { setHistorySearch(e.target.value); setRosterSearchInput(e.target.value); }} /></div>
+              </div>
+            </div>
+            <div className="mp-panel"><div className="mp-panel-header"><div><div className="mp-panel-title">ISO {historyWeek.year}, Week {String(historyWeek.week).padStart(2, "0")}</div><div className="mp-panel-sub">Select a student to load their weekly history.</div>{historyWeekInvalid && <div className="mp-error-text">Choose a valid ISO week that is not in the future.</div>}</div></div>
+              {rosterError ? <div className="mp-empty"><div className="mp-empty-title">Failed to load students</div><div className="mp-empty-desc">{rosterError}</div><button type="button" className="mp-btn mp-btn-secondary mp-btn-sm" onClick={loadRoster}>Retry</button></div> : rosterLoading ? <div style={{ padding: 24 }}><div className="mp-skeleton" style={{ height: 44 }} /></div> : rosterStudents.length === 0 ? <div className="mp-empty"><div className="mp-empty-title">No students found</div><div className="mp-empty-desc">Try a different search.</div></div> : <div className="mp-table-wrap"><table className="mp-table"><thead><tr><th>Student</th><th>Department</th><th>Year</th><th style={{ textAlign: "right" }}>History</th></tr></thead><tbody>{rosterStudents.map((student) => <tr key={student.student_id}><td><div style={{ fontWeight: 600 }}>{student.name}</div><div className="mp-cell-sub">{student.email}</div></td><td>{student.department || "—"}</td><td>{student.year ? "Year " + student.year : "—"}</td><td style={{ textAlign: "right" }}><button type="button" className="mp-btn mp-btn-secondary mp-btn-sm" disabled={historyWeekInvalid} onClick={() => setInspectorStudent({ ...student, inspectorInitialTab: "history", inspectorInitialWeek: historyWeek })}><Icon.Eye /> View Week</button></td></tr>)}</tbody></table></div>}
+              {!rosterLoading && !rosterError && <div className="mp-pagination"><span>Page {rosterPage} · Showing {rosterStudents.length} student(s)</span><div style={{ display: "flex", gap: 6 }}><button type="button" className="mp-btn mp-btn-secondary mp-btn-sm" disabled={rosterPage <= 1} onClick={() => setRosterPage((p) => Math.max(1, p - 1))}><Icon.ChevronLeft /> Previous</button><button type="button" className="mp-btn mp-btn-secondary mp-btn-sm" disabled={rosterStudents.length < rosterLimit} onClick={() => setRosterPage((p) => p + 1)}>Next <Icon.ChevronRight /></button></div></div>}
+            </div>
+          </section>
+        ) : activeTab === "profile" ? (
+          <section>
+            <div className="mp-header-row">
+              <div>
+                <h1 className="mp-page-title">Profile</h1>
+                <p className="mp-page-sub">Your signed-in mentor account details.</p>
+              </div>
+              <button type="button" className="mp-btn mp-btn-secondary" onClick={() => loadDashboard(weekStart, true)} disabled={dashboardLoading}>
+                <Icon.Refresh /> {dashboardLoading ? "Loading..." : "Refresh Profile"}
+              </button>
+            </div>
+            {dashboard?.mentor ? (
+              <div className="mp-box" style={{ maxWidth: 620, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
+                <div><div className="mp-kpi-label">Name</div><div style={{ fontSize: 14, fontWeight: 600 }}>{dashboard.mentor.name || "—"}</div></div>
+                <div><div className="mp-kpi-label">Email</div><div style={{ fontSize: 14, fontWeight: 600 }}>{dashboard.mentor.email || "—"}</div></div>
+                {dashboard.mentor.id != null && <div><div className="mp-kpi-label">Mentor ID</div><div className="mp-tabular" style={{ fontSize: 14, fontWeight: 600 }}>#{dashboard.mentor.id}</div></div>}
+                <div style={{ gridColumn: "1 / -1", borderTop: "1px solid var(--mp-border)", paddingTop: 14, fontSize: 12, color: "var(--mp-ink-3)" }}>
+                  Profile details are loaded from the mentor dashboard. The provided backend guide does not include an endpoint for editing the mentor account.
+                </div>
+              </div>
+            ) : dashboardLoading ? (
+              <div className="mp-box" style={{ maxWidth: 620 }}>Loading profile...</div>
+            ) : (
+              <div className="mp-empty" style={{ maxWidth: 620 }}>
+                <div className="mp-empty-title">Profile details unavailable</div>
+                <div className="mp-empty-desc">{dashboardError || "Could not load your mentor details."}</div>
+                <button type="button" className="mp-btn mp-btn-secondary mp-btn-sm" onClick={() => loadDashboard(weekStart, true)}>Retry</button>
+              </div>
+            )}
+          </section>
         ) : (
           /* =================================================================
              Students Roster Tab
@@ -2737,14 +2808,14 @@ function ReviewDrawer({
 // =============================================================================
 
 function StudentInspectorDrawer({ student, onClose, onPreviewProof, onDownloadProof }) {
-  const [tab, setTab] = useState("overview"); // "overview" | "history" | "profile" | "assignments"
+  const [tab, setTab] = useState(student.inspectorInitialTab || "overview"); // "overview" | "history" | "profile" | "assignments"
   const [overview, setOverview] = useState(null);
   const [profile, setProfile] = useState(null);
   const [assignmentHistory, setAssignmentHistory] = useState([]);
   const [historyData, setHistoryData] = useState(null);
 
   const currentIso = useMemo(() => getIsoWeekInfo(new Date()), []);
-  const [isoTarget, setIsoTarget] = useState(currentIso);
+  const [isoTarget, setIsoTarget] = useState(student.inspectorInitialWeek || currentIso);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
