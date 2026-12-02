@@ -6,8 +6,8 @@
  */
 
 export const API_BASE_URL =
-  (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE_URL) ||
-  "http://localhost:8000/api/v1";
+  ((typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE_URL) ||
+    "https://scholar-portal-poul.onrender.com/api/v1").replace(/\/$/, "");
 
 /**
  * Custom error carrying HTTP status code and parsed FastAPI detail message.
