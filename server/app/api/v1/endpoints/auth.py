@@ -68,12 +68,11 @@ def login(
         key="access_token",
         value=access_token,
         httponly=True,
-        secure=not settings.DEBUG,
+        secure=True,
         samesite="none",
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         path="/",
     )
-
     return {
         "message": "Login successful.",
         "user": {
@@ -253,7 +252,7 @@ def logout(request: Request, response: Response):
     response.delete_cookie(
         key="access_token",
         httponly=True,
-        secure=not settings.DEBUG,
+        secure=True,
         samesite="none",
         path="/",
     )
