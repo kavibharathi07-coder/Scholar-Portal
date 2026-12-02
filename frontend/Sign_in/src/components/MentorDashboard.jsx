@@ -111,12 +111,6 @@ const Icon = {
       <line x1="3" y1="10" x2="21" y2="10" />
     </svg>
   ),
-  Bell: ({ size = 17 }) => (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-    </svg>
-  ),
   Search: ({ size = 15 }) => (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="11" cy="11" r="8" />
@@ -458,22 +452,6 @@ const SCOPED_STYLES = `
   .mp-icon-btn:hover {
     border-color: var(--mp-ink);
     background: var(--mp-surface-alt);
-  }
-  .mp-notif-count {
-    position: absolute;
-    top: -5px;
-    right: -5px;
-    min-width: 17px;
-    height: 17px;
-    padding: 0 4px;
-    border-radius: 999px;
-    background: var(--mp-ink);
-    color: #fff;
-    font-size: 10px;
-    font-weight: 700;
-    display: grid;
-    place-items: center;
-    border: 2px solid #fff;
   }
 
   .mp-input, .mp-select, .mp-textarea {
@@ -896,50 +874,6 @@ const SCOPED_STYLES = `
     100% { background-position: -200% 0; }
   }
 
-  /* Notifications Popover */
-  .mp-notif-wrapper {
-    position: relative;
-  }
-  .mp-popover {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 8px);
-    width: 370px;
-    max-width: calc(100vw - 32px);
-    background: var(--mp-surface);
-    border: 1px solid var(--mp-border-strong);
-    border-radius: var(--mp-radius);
-    box-shadow: var(--mp-shadow-lg);
-    z-index: 60;
-    overflow: hidden;
-  }
-  .mp-popover-head {
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--mp-border);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .mp-popover-list {
-    max-height: 360px;
-    overflow-y: auto;
-  }
-  .mp-notif-item {
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--mp-border);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .mp-notif-item:last-child {
-    border-bottom: none;
-  }
-  .mp-notif-item.is-unread {
-    background: #fafafa;
-    border-left: 3px solid var(--mp-ink);
-  }
-
   /* Drawers & Modals */
   .mp-backdrop {
     position: fixed;
@@ -1176,7 +1110,7 @@ const SCOPED_STYLES = `
 // Main Component
 // =============================================================================
 
-export function MentorDashboard() {
+export function MentorDashboard({ onSaveProfile }) {
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
 
@@ -1186,6 +1120,10 @@ export function MentorDashboard() {
   const [historyWeek, setHistoryWeek] = useState(currentIsoWeek);
   const historyWeekInvalid = historyWeek.year > currentIsoWeek.year || (historyWeek.year === currentIsoWeek.year && historyWeek.week > currentIsoWeek.week) || historyWeek.week > getIsoWeeksInYear(historyWeek.year);
   const [historySearch, setHistorySearch] = useState("");
+  const [profileName, setProfileName] = useState("");
+  const [profileSemester, setProfileSemester] = useState("");
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileMessage, setProfileMessage] = useState("");
   const [authError, setAuthError] = useState(null);
   const [toasts, setToasts] = useState([]);
 
@@ -1197,6 +1135,11 @@ export function MentorDashboard() {
   const [dashboard, setDashboard] = useState(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState(null);
+
+  useEffect(() => {
+    setProfileName(dashboard?.mentor?.name || "");
+    setProfileSemester(String(dashboard?.mentor?.semester ?? ""));
+  }, [dashboard?.mentor?.name, dashboard?.mentor?.semester]);
 
   // Selected Day & Day Students State
   const [selectedDate, setSelectedDate] = useState("");
@@ -1214,13 +1157,6 @@ export function MentorDashboard() {
   const [rosterSearchQuery, setRosterSearchQuery] = useState("");
   const [rosterPage, setRosterPage] = useState(1);
   const [rosterLimit, setRosterLimit] = useState(20);
-
-  // Notifications State
-  const [notifOpen, setNotifOpen] = useState(false);
-  const [notifications, setNotifications] = useState([]);
-  const [notifLoading, setNotifLoading] = useState(false);
-  const [notifUnreadOnly, setNotifUnreadOnly] = useState(false);
-  const notifContainerRef = useRef(null);
 
   // Modals & Drawers State
   const [reviewContext, setReviewContext] = useState(null); // { student, submission }
@@ -1392,59 +1328,6 @@ export function MentorDashboard() {
     }
   }, [activeTab, loadRoster]);
 
-  // ---------------------------------------------------------------------------
-  // Notifications (GET /notifications & PATCH /notifications/{id}/read)
-  // ---------------------------------------------------------------------------
-  const loadNotifications = useCallback(
-    async (unreadOnly = notifUnreadOnly) => {
-      setNotifLoading(true);
-      try {
-        const res = await mentorApi.listNotifications({ unreadOnly, limit: 20 });
-        setNotifications(Array.isArray(res?.data) ? res.data : []);
-      } catch (err) {
-        if (!handleApiAuthCheck(err)) {
-          pushToast(err.message || "Could not load notifications.", true);
-        }
-      } finally {
-        setNotifLoading(false);
-      }
-    },
-    [notifUnreadOnly, handleApiAuthCheck, pushToast]
-  );
-
-  useEffect(() => {
-    loadNotifications(false);
-  }, [loadNotifications]);
-
-  // Close notification popover on outside click
-  useEffect(() => {
-    if (!notifOpen) return;
-    const onDocClick = (e) => {
-      if (notifContainerRef.current && !notifContainerRef.current.contains(e.target)) {
-        setNotifOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, [notifOpen]);
-
-  const handleMarkNotificationRead = async (notificationId) => {
-    try {
-      const res = await mentorApi.markNotificationRead(notificationId);
-      setNotifications((prev) =>
-        prev
-          .map((n) =>
-            n.id === notificationId
-              ? { ...n, read_at: res?.read_at || new Date().toISOString() }
-              : n
-          )
-          .filter((n) => (notifUnreadOnly ? !n.read_at : true))
-      );
-    } catch (err) {
-      pushToast(err.message || "Failed to mark notification as read.", true);
-    }
-  };
-
   // Load feedback options once when review drawer opens
   useEffect(() => {
     if (reviewContext && feedbackOptions.length === 0) {
@@ -1467,7 +1350,6 @@ export function MentorDashboard() {
       if (addStudentOpen) return setAddStudentOpen(false);
       if (reviewContext) return setReviewContext(null);
       if (inspectorStudent) return setInspectorStudent(null);
-      if (notifOpen) return setNotifOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -1478,7 +1360,6 @@ export function MentorDashboard() {
     addStudentOpen,
     reviewContext,
     inspectorStudent,
-    notifOpen,
   ]);
 
   // ---------------------------------------------------------------------------
@@ -1486,11 +1367,6 @@ export function MentorDashboard() {
   // ---------------------------------------------------------------------------
   const activeWeekStart = dashboard?.week_start || weekStart || currentMondayStr;
   const isCurrentWeek = activeWeekStart >= currentMondayStr;
-  const unreadCount = useMemo(
-    () => notifications.filter((n) => !n.read_at).length,
-    [notifications]
-  );
-
   const weekSummaryMetrics = useMemo(() => {
     const days = dashboard?.days || [];
     const totalSub = days.reduce((acc, d) => acc + (d.submitted_count || 0), 0);
@@ -1523,6 +1399,10 @@ export function MentorDashboard() {
     () => (dashboard?.days || []).find((d) => d.date === selectedDate) || null,
     [dashboard, selectedDate]
   );
+  const selectedDayLabel = selectedDayMeta?.day_of_week || "Selected Day";
+  const isAsOfDaySelected = Boolean(selectedDate && selectedDate === dashboard?.as_of_date);
+  const selectedDaySubmitted = Number(selectedDayMeta?.submitted_count || 0);
+  const selectedDayMissing = Number(selectedDayMeta?.missing_count || 0);
 
   // ---------------------------------------------------------------------------
   // Handlers
@@ -1634,119 +1514,10 @@ export function MentorDashboard() {
                 } else {
                   loadRoster();
                 }
-                loadNotifications(notifUnreadOnly);
               }}
             >
               <Icon.Refresh />
             </button>
-
-            {/* Notifications Popover */}
-            <div className="mp-notif-wrapper" ref={notifContainerRef}>
-              <button
-                type="button"
-                className="mp-icon-btn"
-                title="Notifications"
-                aria-expanded={notifOpen}
-                onClick={() => {
-                  const next = !notifOpen;
-                  setNotifOpen(next);
-                  if (next) loadNotifications(notifUnreadOnly);
-                }}
-              >
-                <Icon.Bell />
-                {unreadCount > 0 && (
-                  <span className="mp-notif-count mp-tabular">{unreadCount}</span>
-                )}
-              </button>
-
-              {notifOpen && (
-                <div className="mp-popover" role="dialog" aria-label="Notifications">
-                  <div className="mp-popover-head">
-                    <div>
-                      <div style={{ fontSize: 13, fontWeight: 700 }}>Notifications</div>
-                      <div style={{ fontSize: 11, color: "var(--mp-ink-3)" }}>
-                        {unreadCount} unread
-                      </div>
-                    </div>
-                    <label
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 6,
-                        fontSize: 12,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={notifUnreadOnly}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setNotifUnreadOnly(checked);
-                          loadNotifications(checked);
-                        }}
-                      />
-                      Unread only
-                    </label>
-                  </div>
-
-                  <div className="mp-popover-list">
-                    {notifLoading ? (
-                      <div style={{ padding: 20, fontSize: 13, color: "var(--mp-ink-3)" }}>
-                        Loading notifications...
-                      </div>
-                    ) : notifications.length === 0 ? (
-                      <div style={{ padding: 28, textAlign: "center", fontSize: 13, color: "var(--mp-ink-3)" }}>
-                        No notifications found.
-                      </div>
-                    ) : (
-                      notifications.map((n) => (
-                        <div
-                          key={n.id}
-                          className={`mp-notif-item ${!n.read_at ? "is-unread" : ""}`}
-                        >
-                          <div
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              alignItems: "center",
-                              gap: 8,
-                            }}
-                          >
-                            <span
-                              style={{
-                                fontSize: 10,
-                                fontWeight: 700,
-                                letterSpacing: "0.05em",
-                                textTransform: "uppercase",
-                                color: "var(--mp-ink-3)",
-                              }}
-                            >
-                              {n.event_type}
-                            </span>
-                            <span style={{ fontSize: 11, color: "var(--mp-ink-3)" }}>
-                              {formatDateTime(n.created_at)}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: 13, lineHeight: 1.4 }}>{n.message}</div>
-                          {!n.read_at && (
-                            <div>
-                              <button
-                                type="button"
-                                className="mp-btn mp-btn-secondary mp-btn-sm"
-                                onClick={() => handleMarkNotificationRead(n.id)}
-                              >
-                                <Icon.Check size={12} /> Mark read
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
 
             {dashboard?.mentor && (
               <div className="mp-mentor-chip">
@@ -1842,21 +1613,19 @@ export function MentorDashboard() {
               </div>
 
               <div className="mp-kpi-card">
-                <div className="mp-kpi-label">Week Submissions</div>
+                <div className="mp-kpi-label">{isAsOfDaySelected ? "Today’s Submissions" : selectedDayLabel + " Submissions"}</div>
                 <div className="mp-kpi-value mp-tabular">
-                  {dashboardLoading ? "—" : weekSummaryMetrics.totalSub}
+                  {dashboardLoading ? "—" : selectedDaySubmitted}
                 </div>
-                <div className="mp-kpi-meta">
-                  Across {weekSummaryMetrics.dayCount} elapsed weekday(s)
-                </div>
+                <div className="mp-kpi-meta">{selectedDate ? formatShortDate(selectedDate) : "Select a day below"}</div>
               </div>
 
               <div className="mp-kpi-card">
-                <div className="mp-kpi-label">Missing Entries</div>
+                <div className="mp-kpi-label">{isAsOfDaySelected ? "Missing Today" : selectedDayLabel + " Missing"}</div>
                 <div className="mp-kpi-value mp-tabular">
-                  {dashboardLoading ? "—" : weekSummaryMetrics.totalMiss}
+                  {dashboardLoading ? "—" : selectedDayMissing}
                 </div>
-                <div className="mp-kpi-meta">Pending student check-ins</div>
+                <div className="mp-kpi-meta">{selectedDate ? formatShortDate(selectedDate) : "Select a day below"}</div>
               </div>
 
               <div className="mp-kpi-card">
@@ -2251,30 +2020,83 @@ export function MentorDashboard() {
             <div className="mp-header-row">
               <div>
                 <h1 className="mp-page-title">Profile</h1>
-                <p className="mp-page-sub">Your signed-in mentor account details.</p>
+                <p className="mp-page-sub">Update your name and the semester you work with.</p>
               </div>
-              <button type="button" className="mp-btn mp-btn-secondary" onClick={() => loadDashboard(weekStart, true)} disabled={dashboardLoading}>
-                <Icon.Refresh /> {dashboardLoading ? "Loading..." : "Refresh Profile"}
-              </button>
             </div>
-            {dashboard?.mentor ? (
-              <div className="mp-box" style={{ maxWidth: 620, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
-                <div><div className="mp-kpi-label">Name</div><div style={{ fontSize: 14, fontWeight: 600 }}>{dashboard.mentor.name || "—"}</div></div>
-                <div><div className="mp-kpi-label">Email</div><div style={{ fontSize: 14, fontWeight: 600 }}>{dashboard.mentor.email || "—"}</div></div>
-                {dashboard.mentor.id != null && <div><div className="mp-kpi-label">Mentor ID</div><div className="mp-tabular" style={{ fontSize: 14, fontWeight: 600 }}>#{dashboard.mentor.id}</div></div>}
-                <div style={{ gridColumn: "1 / -1", borderTop: "1px solid var(--mp-border)", paddingTop: 14, fontSize: 12, color: "var(--mp-ink-3)" }}>
-                  Profile details are loaded from the mentor dashboard. The provided backend guide does not include an endpoint for editing the mentor account.
+            <form
+              className="mp-panel"
+              style={{ maxWidth: 560, padding: 22 }}
+              onSubmit={async (event) => {
+                event.preventDefault();
+                setProfileMessage("");
+                const saveProfile = onSaveProfile || mentorApi.updateMentorProfile;
+                if (typeof saveProfile !== "function") {
+                  setProfileMessage("A mentor profile update endpoint is not connected. The supplied backend guide does not include one.");
+                  return;
+                }
+
+                setProfileSaving(true);
+                try {
+                  const response = await saveProfile({
+                    name: profileName.trim(),
+                    semester: Number(profileSemester),
+                  });
+                  const updated = response?.data || response || {};
+                  setDashboard((previous) => previous ? {
+                    ...previous,
+                    mentor: {
+                      ...previous.mentor,
+                      ...updated,
+                      name: updated.name || profileName.trim(),
+                      semester: updated.semester ?? Number(profileSemester),
+                    },
+                  } : previous);
+                  setProfileMessage("Profile updated successfully.");
+                } catch (error) {
+                  setProfileMessage(error.message || "Could not update your profile.");
+                } finally {
+                  setProfileSaving(false);
+                }
+              }}
+            >
+              <label className="mp-field-label" htmlFor="mp-profile-name">Name</label>
+              <input
+                id="mp-profile-name"
+                className="mp-input"
+                required
+                maxLength={100}
+                value={profileName}
+                onChange={(event) => setProfileName(event.target.value)}
+              />
+              <label className="mp-field-label" htmlFor="mp-profile-semester" style={{ display: "block", marginTop: 16 }}>
+                Working semester (1–8)
+              </label>
+              <select
+                id="mp-profile-semester"
+                className="mp-select"
+                required
+                value={profileSemester}
+                onChange={(event) => setProfileSemester(event.target.value)}
+              >
+                <option value="" disabled>Select semester</option>
+                {Array.from({ length: 8 }, (_, index) => (
+                  <option key={index + 1} value={index + 1}>Semester {index + 1}</option>
+                ))}
+              </select>
+              {profileMessage && (
+                <div
+                  className={profileMessage === "Profile updated successfully." ? "mp-success-text" : "mp-error-text"}
+                  style={{ marginTop: 12 }}
+                >
+                  {profileMessage}
                 </div>
+              )}
+              <div style={{ marginTop: 18 }}>
+                <button className="mp-btn mp-btn-primary" type="submit" disabled={profileSaving}>
+                  {profileSaving ? "Saving..." : "Save Changes"}
+                </button>
               </div>
-            ) : dashboardLoading ? (
-              <div className="mp-box" style={{ maxWidth: 620 }}>Loading profile...</div>
-            ) : (
-              <div className="mp-empty" style={{ maxWidth: 620 }}>
-                <div className="mp-empty-title">Profile details unavailable</div>
-                <div className="mp-empty-desc">{dashboardError || "Could not load your mentor details."}</div>
-                <button type="button" className="mp-btn mp-btn-secondary mp-btn-sm" onClick={() => loadDashboard(weekStart, true)}>Retry</button>
-              </div>
-            )}
+            </form>
           </section>
         ) : (
           /* =================================================================
