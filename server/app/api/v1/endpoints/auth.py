@@ -69,7 +69,7 @@ def login(
         value=access_token,
         httponly=True,
         secure=not settings.DEBUG,
-        samesite="lax",
+        samesite=None,
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         path="/",
     )
