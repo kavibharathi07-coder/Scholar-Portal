@@ -130,7 +130,7 @@ const getDefaultAvatar = (name, email) => {
 
   return `https://ui-avatars.com/api/?name=${encodeURIComponent(
     displayName
-  )}&background=eadfff&color=6534a2&size=128&bold=true`;
+  )}&background=eeeeee&color=111111&size=128&bold=true`;
 };
 
 const getInitials = (name) =>
@@ -154,11 +154,6 @@ const getLocalDateInputValue = () => {
 
 const normalizeHistoryDate = (value) => String(value || "").slice(0, 10);
 
-const getHistorySemester = (weekStart) => {
-  const month = Number(normalizeHistoryDate(weekStart).slice(5, 7));
-  return month >= 1 && month <= 6 ? 1 : 2;
-};
-
 const getReviewPresentation = (task) => {
   const submissionStatus = String(task?.submissionStatus || task?.status || "").toUpperCase();
 
@@ -166,7 +161,7 @@ const getReviewPresentation = (task) => {
     return {
       label: "Approved",
       detail: task.reviewFeedback || "The mentor approved this submission.",
-      className: "border-emerald-200 bg-emerald-50 text-emerald-800",
+      className: "border-zinc-200 bg-zinc-50 text-zinc-800",
     };
   }
 
@@ -181,7 +176,7 @@ const getReviewPresentation = (task) => {
           ? "Resubmission overdue"
           : "Mentor requested an update",
       detail: task.reviewFeedback || "The mentor requested changes to this submission.",
-      className: "border-orange-200 bg-orange-50 text-orange-800",
+      className: "border-zinc-200 bg-zinc-50 text-zinc-800",
     };
   }
 
@@ -189,7 +184,7 @@ const getReviewPresentation = (task) => {
     return {
       label: "Resubmitted",
       detail: "Your updated submission is waiting for mentor review.",
-      className: "border-blue-200 bg-blue-50 text-blue-800",
+      className: "border-zinc-200 bg-zinc-50 text-zinc-800",
     };
   }
 
@@ -197,7 +192,7 @@ const getReviewPresentation = (task) => {
     return {
       label: "Review pending",
       detail: "Submitted successfully. Waiting for mentor review.",
-      className: "border-blue-200 bg-blue-50 text-blue-800",
+      className: "border-zinc-200 bg-zinc-50 text-zinc-800",
     };
   }
 
@@ -205,7 +200,7 @@ const getReviewPresentation = (task) => {
     return {
       label: "Mentor feedback",
       detail: task.reviewFeedback,
-      className: "border-orange-200 bg-orange-50 text-orange-800",
+      className: "border-zinc-200 bg-zinc-50 text-zinc-800",
     };
   }
 
@@ -225,25 +220,25 @@ const Pill = ({ className = "", children }) => (
 );
 
 const ProgressBar = ({ value }) => (
-  <div className="h-2 w-full overflow-hidden rounded-full bg-violet-100">
+  <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-100">
     <div
-      className="h-2 rounded-full bg-gradient-to-r from-violet-600 to-fuchsia-500 transition-all duration-300"
+      className="h-2 rounded-full bg-gradient-to-r from-zinc-600 to-zinc-500 transition-all duration-300"
       style={{ width: `${value}%` }}
     />
   </div>
 );
 
 const statusStyles = {
-  APPROVED: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  SUBMITTED: "border-blue-200 bg-blue-50 text-blue-700",
-  RESUBMITTED: "border-blue-200 bg-blue-50 text-blue-700",
-  RESUBMISSION_OPEN: "border-orange-200 bg-orange-50 text-orange-700",
-  REVISION_REQUIRED: "border-orange-200 bg-orange-50 text-orange-700",
-  REVISION_OVERDUE: "border-red-200 bg-red-50 text-red-700",
-  OPEN: "border-amber-200 bg-amber-50 text-amber-700",
+  APPROVED: "border-zinc-200 bg-zinc-50 text-zinc-700",
+  SUBMITTED: "border-zinc-200 bg-zinc-50 text-zinc-700",
+  RESUBMITTED: "border-zinc-200 bg-zinc-50 text-zinc-700",
+  RESUBMISSION_OPEN: "border-zinc-200 bg-zinc-50 text-zinc-700",
+  REVISION_REQUIRED: "border-zinc-200 bg-zinc-50 text-zinc-700",
+  REVISION_OVERDUE: "border-zinc-200 bg-zinc-50 text-zinc-700",
+  OPEN: "border-zinc-200 bg-zinc-50 text-zinc-700",
   MISSED: "border-slate-200 bg-slate-100 text-slate-600",
-  PROOF_UPLOADED: "border-violet-200 bg-violet-50 text-violet-700",
-  PENDING: "border-amber-200 bg-amber-50 text-amber-700",
+  PROOF_UPLOADED: "border-zinc-200 bg-zinc-50 text-zinc-700",
+  PENDING: "border-zinc-200 bg-zinc-50 text-zinc-700",
 };
 
 const statusLabel = {
@@ -298,17 +293,18 @@ export default function StudentDashboard() {
   const [dashboardStats, setDashboardStats] = useState(null);
   const [daysByName, setDaysByName] = useState({});
   const [historyWeeks, setHistoryWeeks] = useState([]);
+  const [availableHistoryWeeks, setAvailableHistoryWeeks] = useState([]);
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
-  const [historyFilterType, setHistoryFilterType] = useState("week");
   const [selectedHistoryWeekId, setSelectedHistoryWeekId] = useState("all");
-  const [selectedHistorySemester, setSelectedHistorySemester] = useState("1");
-  const [selectedHistoryDate, setSelectedHistoryDate] = useState(getLocalDateInputValue());
+  const [selectedHistoryMonth, setSelectedHistoryMonth] = useState(
+    String(new Date().getMonth() + 1)
+  );
   const [selectedHistoryYear, setSelectedHistoryYear] = useState(
     String(new Date().getFullYear())
   );
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState("");
-  const loadedHistoryMonthsRef = useRef(new Set());
+  const historyRequestIdRef = useRef(0);
   const [progressData, setProgressData] = useState(null);
   const [recentTasks, setRecentTasks] = useState([]);
   const [recentActivity, setRecentActivity] = useState([]);
@@ -358,27 +354,11 @@ export default function StudentDashboard() {
     )
   );
 
-  const selectedHistoryWeek = sortedHistoryWeeks.find(
-    (week) => getHistoryWeekKey(week) === selectedHistoryWeekId
+  const sortedAvailableHistoryWeeks = [...availableHistoryWeeks].sort((a, b) =>
+    Number(b.week || 0) - Number(a.week || 0)
   );
 
-  const dateMatchedHistoryWeek = null;
-
-  const filteredHistoryWeeks =
-    historyFilterType === "semester"
-      ? sortedHistoryWeeks.filter((week) => {
-          const date = normalizeHistoryDate(week.week_start);
-          const year = Number(date.slice(0, 4));
-          return (
-            year === Number(selectedHistoryYear) &&
-            getHistorySemester(date) === Number(selectedHistorySemester)
-          );
-        })
-      : selectedHistoryWeekId === "all"
-        ? sortedHistoryWeeks
-        : selectedHistoryWeek
-          ? [selectedHistoryWeek]
-          : [];
+  const filteredHistoryWeeks = sortedHistoryWeeks;
 
   const selectedDayTask = currentDayTasks[0] || null;
   const selectedDayReview = getReviewPresentation(selectedDayTask);
@@ -551,50 +531,61 @@ export default function StudentDashboard() {
     }
   };
 
-  const handleHistoryDateChange = async (value) => {
-    setSelectedHistoryDate(value);
-    setHistoryError("");
-
-    if (!value) return;
-
-    const [yearPart, monthPart] = value.split("-");
-    const year = Number(yearPart);
-    const month = Number(monthPart);
-
-    if (!year || !month) return;
-
-    const monthKey = `${year}-${String(month).padStart(2, "0")}`;
-    if (loadedHistoryMonthsRef.current.has(monthKey)) return;
-
-    setIsLoadingHistory(true);
-    try {
-      const historyResult = await getStudentHistory({ year, month });
-      const fetchedWeeks = historyResult.data?.weeks || [];
-
-      setHistoryWeeks((previous) => {
-        const merged = new Map(
-          previous.map((week) => [getHistoryWeekKey(week), week])
-        );
-        fetchedWeeks.forEach((week) => {
-          merged.set(getHistoryWeekKey(week), week);
-        });
-        return [...merged.values()];
-      });
-
-      loadedHistoryMonthsRef.current.add(monthKey);
-    } catch (error) {
-      if (error.status !== 404) {
-        setHistoryError(error.message || "Could not load history for the selected date.");
-      }
-    } finally {
-      setIsLoadingHistory(false);
-    }
-  };
-
   const openHistory = () => {
-    setHistoryFilterType("week");
+    setHistoryError("");
+    setSelectedHistoryWeekId("all");
     setHistoryDialogOpen(true);
   };
+
+  useEffect(() => {
+    if (!historyDialogOpen) return undefined;
+
+    const requestId = ++historyRequestIdRef.current;
+    const year = Number(selectedHistoryYear);
+    const month = Number(selectedHistoryMonth);
+    const query = { year, month };
+    if (selectedHistoryWeekId !== "all") {
+      query.week = Number(selectedHistoryWeekId);
+    }
+
+    setIsLoadingHistory(true);
+    setHistoryError("");
+    if (selectedHistoryWeekId === "all") setAvailableHistoryWeeks([]);
+
+    getStudentHistory(query)
+      .then((response) => {
+        if (requestId !== historyRequestIdRef.current) return;
+        const data = response?.data;
+        const weeks = Array.isArray(data?.weeks)
+          ? data.weeks
+          : Array.isArray(data)
+            ? data
+            : data?.week && typeof data.week === "object"
+              ? [data.week]
+              : data
+                ? [data]
+                : [];
+        setHistoryWeeks(weeks);
+        if (selectedHistoryWeekId === "all") {
+          setAvailableHistoryWeeks(weeks);
+        }
+      })
+      .catch((error) => {
+        if (requestId !== historyRequestIdRef.current) return;
+        setHistoryWeeks([]);
+        if (selectedHistoryWeekId === "all") setAvailableHistoryWeeks([]);
+        if (error.status !== 404) {
+          setHistoryError(error.message || "Could not load history for the selected period.");
+        }
+      })
+      .finally(() => {
+        if (requestId === historyRequestIdRef.current) setIsLoadingHistory(false);
+      });
+
+    return () => {
+      historyRequestIdRef.current += 1;
+    };
+  }, [historyDialogOpen, selectedHistoryYear, selectedHistoryMonth, selectedHistoryWeekId]);
 
   const openProfileEditor = () => {
     setProfileEdit({
@@ -680,8 +671,6 @@ export default function StudentDashboard() {
   // ==================================================
 
   const refreshStudentData = async () => {
-    const now = new Date();
-
     try {
       const [dashboardResult, profileResult] = await Promise.all([
         getStudentDashboard(),
@@ -755,23 +744,6 @@ export default function StudentDashboard() {
       setTasks(groupedTasks);
       setDaysByName(groupedDays);
 
-      try {
-        const historyYear = now.getFullYear();
-        const historyMonth = now.getMonth() + 1;
-        const historyResult = await getStudentHistory({
-          year: historyYear,
-          month: historyMonth,
-        });
-        const fetchedWeeks = historyResult.data?.weeks || [];
-        setHistoryWeeks(fetchedWeeks);
-        loadedHistoryMonthsRef.current.add(
-          `${historyYear}-${String(historyMonth).padStart(2, "0")}`
-        );
-      } catch (error) {
-        if (error.status !== 404) {
-          setHistoryWeeks([]);
-        }
-      }
     } catch {
       // Keep the dashboard usable if the API is unavailable.
     }
@@ -848,7 +820,7 @@ export default function StudentDashboard() {
   };
 
   return (
-    <div className="student-dashboard min-h-screen bg-[#f7f6ff] p-4 text-slate-900 sm:p-6 lg:p-10">
+    <div className="student-dashboard min-h-screen bg-[#f6f6f6] p-4 text-slate-900 sm:p-6 lg:p-10">
 
       <div className="mx-auto max-w-7xl space-y-8">
 
@@ -856,7 +828,7 @@ export default function StudentDashboard() {
             HEADER
         ================================================== */}
 
-        <header className="flex flex-col justify-between gap-5 rounded-[2rem] bg-gradient-to-r from-violet-600 to-fuchsia-500 px-6 py-7 text-white shadow-xl shadow-violet-200/60 sm:flex-row sm:items-center sm:px-10 sm:py-8">
+        <header className="flex flex-col justify-between gap-5 rounded-[2rem] bg-zinc-950 px-6 py-7 text-white shadow-xl shadow-zinc-300/60 sm:flex-row sm:items-center sm:px-10 sm:py-8">
 
           <div>
             <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/20 px-4 py-1.5 text-sm font-semibold text-white"><span aria-hidden="true">✧</span> This week</div>
@@ -874,7 +846,7 @@ export default function StudentDashboard() {
             {/* CURRENT DAY */}
 
             <div className="hidden items-center gap-2 rounded-full bg-white/20 px-4 py-3 text-sm font-semibold text-white sm:flex">
-              <CalendarDays className="h-4 w-4 text-violet-600" />
+              <CalendarDays className="h-4 w-4 text-zinc-600" />
               {selectedDay}
             </div>
 
@@ -884,15 +856,15 @@ export default function StudentDashboard() {
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="outline"
-                  className="h-auto gap-3 rounded-full border-0 bg-white py-2 pl-2 pr-4 text-violet-700 shadow-none hover:bg-white/90"
+                  className="h-auto gap-3 rounded-full border-0 bg-white py-2 pl-2 pr-4 text-zinc-700 shadow-none hover:bg-white/90"
                 >
-                  <Avatar className="h-9 w-9 border-0 bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white">
+                  <Avatar className="h-9 w-9 border-0 bg-gradient-to-br from-zinc-500 to-zinc-500 text-white">
                     <AvatarImage
                       src={avatarUrl}
                       alt={profile.name}
                     />
 
-                    <AvatarFallback className="bg-gradient-to-br from-violet-500 to-fuchsia-500 font-semibold text-white">
+                    <AvatarFallback className="bg-gradient-to-br from-zinc-500 to-zinc-500 font-semibold text-white">
                       {getInitials(profile.name)}
                     </AvatarFallback>
                   </Avatar>
@@ -907,13 +879,13 @@ export default function StudentDashboard() {
                     </div>
                   </div>
 
-                  <ChevronDown className="h-4 w-4 text-violet-600" />
+                  <ChevronDown className="h-4 w-4 text-zinc-600" />
                 </Button>
               </DropdownMenuTrigger>
 
               <DropdownMenuContent
                 align="end"
-                className="w-64 rounded-xl border-violet-100 shadow-xl"
+                className="w-64 rounded-xl border-zinc-100 shadow-xl"
                 style={{ color: "#000000" }}
               >
                 <DropdownMenuLabel className="font-normal">
@@ -930,7 +902,7 @@ export default function StudentDashboard() {
 
                 <DropdownMenuItem
                   onSelect={openProfileEditor}
-                  className="cursor-pointer text-black focus:bg-violet-50 focus:text-black"
+                  className="cursor-pointer text-black focus:bg-zinc-50 focus:text-black"
                   style={{ color: "#000000" }}
                 >
                   <User className="mr-2 h-4 w-4 text-black" style={{ color: "#000000" }} />
@@ -939,7 +911,7 @@ export default function StudentDashboard() {
 
                 <DropdownMenuItem
                   onSelect={openHistory}
-                  className="cursor-pointer text-black focus:bg-violet-50 focus:text-black"
+                  className="cursor-pointer text-black focus:bg-zinc-50 focus:text-black"
                   style={{ color: "#000000" }}
                 >
                   <History className="mr-2 h-4 w-4 text-black" style={{ color: "#000000" }} />
@@ -947,7 +919,7 @@ export default function StudentDashboard() {
                 </DropdownMenuItem>
 
                 <DropdownMenuItem
-                  className="cursor-pointer text-black focus:bg-violet-50 focus:text-black"
+                  className="cursor-pointer text-black focus:bg-zinc-50 focus:text-black"
                   style={{ color: "#000000" }}
                 >
                   <FileText className="mr-2 h-4 w-4 text-black" style={{ color: "#000000" }} />
@@ -958,7 +930,7 @@ export default function StudentDashboard() {
 
                 <DropdownMenuItem
                   onSelect={handleSignOut}
-                  className="cursor-pointer text-black focus:bg-red-50 focus:text-black"
+                  className="cursor-pointer text-black focus:bg-zinc-50 focus:text-black"
                   style={{ color: "#000000" }}
                 >
                   <LogOut className="mr-2 h-4 w-4 text-black" style={{ color: "#000000" }} />
@@ -980,10 +952,10 @@ export default function StudentDashboard() {
             {Object.entries(dashboardStats).map(([key, value]) => (
               <Card
                 key={key}
-                className="min-h-[92px] rounded-2xl border border-violet-100 bg-white shadow-[0_3px_10px_rgba(91,53,190,0.05)]"
+                className="min-h-[92px] rounded-2xl border border-zinc-100 bg-white shadow-[0_3px_10px_rgba(0,0,0,0.045)]"
               >
                 <CardContent className="flex h-full flex-col justify-center px-5 py-4">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-violet-700">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-700">
                     {key.replaceAll("_", " ")}
                   </p>
                   <p className="mt-1 text-2xl font-bold text-slate-900">
@@ -1005,7 +977,7 @@ export default function StudentDashboard() {
               WEEKDAYS SIDEBAR
           ================================================== */}
 
-          <Card className="self-start rounded-[2rem] border-0 bg-white shadow-xl shadow-violet-100/70 lg:col-span-1">
+          <Card className="self-start rounded-[2rem] border-0 bg-white shadow-xl shadow-zinc-100/70 lg:col-span-1">
 
             <CardHeader className="px-5 pb-2 pt-5">
               <CardTitle className="text-sm font-bold uppercase tracking-wider text-slate-500">
@@ -1034,8 +1006,8 @@ export default function StudentDashboard() {
                     }}
                     className={`h-auto min-h-[60px] justify-between rounded-full border-0 px-5 py-3 text-base font-semibold transition-all duration-200 ${
                       isSelected
-                        ? "bg-gradient-to-r from-violet-600 to-fuchsia-500 text-white shadow-lg shadow-violet-200 hover:brightness-105 hover:text-white"
-                        : "bg-transparent text-slate-900 hover:bg-violet-50 hover:text-violet-800"
+                        ? "bg-gradient-to-r from-zinc-600 to-zinc-500 text-white shadow-lg shadow-zinc-200 hover:brightness-105 hover:text-white"
+                        : "bg-transparent text-slate-900 hover:bg-zinc-50 hover:text-zinc-800"
                     }`}
                   >
                     <span className="lg:hidden">
@@ -1050,7 +1022,7 @@ export default function StudentDashboard() {
                       className={
                         isSelected
                           ? "border-white/20 bg-white/20 text-white"
-                          : "border-violet-100 bg-violet-50 text-violet-800"
+                          : "border-zinc-100 bg-zinc-50 text-zinc-800"
                       }
                     >
                       {done}/{dayTasks.length}
@@ -1066,11 +1038,11 @@ export default function StudentDashboard() {
               SCHEDULE & TASK ASSIGNMENT
           ================================================== */}
 
-          <Card className="overflow-hidden rounded-[2rem] border-0 bg-white shadow-xl shadow-violet-100/70 lg:col-span-1">
+          <Card className="overflow-hidden rounded-[2rem] border-0 bg-white shadow-xl shadow-zinc-100/70 lg:col-span-1">
 
             {/* SCHEDULE HEADER */}
 
-            <CardHeader className="flex flex-col gap-4 space-y-0 border-b border-violet-100 px-6 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+            <CardHeader className="flex flex-col gap-4 space-y-0 border-b border-zinc-100 px-6 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-8">
 
               <div>
                 <CardTitle className="text-2xl font-bold text-slate-900 sm:text-3xl">
@@ -1095,7 +1067,7 @@ export default function StudentDashboard() {
                     Completed
                   </span>
 
-                  <span className="font-bold text-violet-700">
+                  <span className="font-bold text-zinc-700">
                     {progressPercent}%
                   </span>
                 </div>
@@ -1125,7 +1097,7 @@ export default function StudentDashboard() {
                 className="space-y-3"
               >
                 {selectedDayData?.review_feedback && (
-                  <p className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-medium text-orange-800">
+                  <p className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm font-medium text-zinc-800">
                     Mentor feedback: {selectedDayData.review_feedback}
                   </p>
                 )}
@@ -1142,7 +1114,7 @@ export default function StudentDashboard() {
                   value={newTaskTitle}
                   onChange={(e) => setNewTaskTitle(e.target.value)}
                   disabled={!canSubmitSelectedDay}
-                  className="h-10 w-full max-w-md rounded-xl border-0 bg-[#f2f1fa] px-5 text-base shadow-none placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-violet-200"
+                  className="h-10 w-full max-w-md rounded-xl border-0 bg-[#f2f1fa] px-5 text-base shadow-none placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-zinc-200"
                 />
 
                 {/* Larger description field */}
@@ -1152,13 +1124,13 @@ export default function StudentDashboard() {
                   onChange={(e) => setNewTaskDescription(e.target.value)}
                   disabled={!canSubmitSelectedDay}
                   rows={3}
-                  className="min-h-[72px] w-full resize-y rounded-xl border-0 bg-[#f2f1fa] px-5 py-4 text-base text-slate-900 shadow-none outline-none placeholder:text-slate-500 transition focus:ring-2 focus:ring-violet-200 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="min-h-[72px] w-full resize-y rounded-xl border-0 bg-[#f2f1fa] px-5 py-4 text-base text-slate-900 shadow-none outline-none placeholder:text-slate-500 transition focus:ring-2 focus:ring-zinc-200 disabled:cursor-not-allowed disabled:opacity-60"
                 />
 
                 {/* File selection and submit actions stay below the fields */}
-                <div className="flex flex-col gap-3 border-t border-violet-100 pt-4 sm:flex-row sm:items-center sm:justify-end">
+                <div className="flex flex-col gap-3 border-t border-zinc-100 pt-4 sm:flex-row sm:items-center sm:justify-end">
                   <Label
-                    className={`flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-violet-200 bg-violet-50 px-5 text-sm font-semibold text-violet-800 transition hover:bg-violet-100 sm:max-w-[260px] ${
+                    className={`flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-zinc-200 bg-zinc-50 px-5 text-sm font-semibold text-zinc-800 transition hover:bg-zinc-100 sm:max-w-[260px] ${
                       !canSubmitSelectedDay ? "cursor-not-allowed opacity-60" : ""
                     }`}
                   >
@@ -1182,7 +1154,7 @@ export default function StudentDashboard() {
                   <Button
                     type="submit"
                     disabled={isSubmittingConfirm || !canSubmitSelectedDay}
-                    className="min-h-10 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-500 px-8 text-base font-semibold text-white shadow-sm transition-all hover:from-violet-700 hover:to-fuchsia-600"
+                    className="min-h-10 rounded-xl bg-gradient-to-r from-zinc-600 to-zinc-500 px-8 text-base font-semibold text-white shadow-sm transition-all hover:from-zinc-700 hover:to-zinc-600"
                   >
                     <Plus className="mr-1.5 h-4 w-4" />
                     {isSubmittingConfirm
@@ -1203,7 +1175,7 @@ export default function StudentDashboard() {
                 </div>
               )}
 
-              <Separator className="bg-violet-100" />
+              <Separator className="bg-zinc-100" />
 
               {/* ==================================================
                   TASK LIST
@@ -1222,10 +1194,10 @@ export default function StudentDashboard() {
 
                 {currentDayTasks.length === 0 ? (
 
-                  <div className="flex h-full flex-col items-center justify-center rounded-[2rem] border-2 border-dashed border-violet-200 bg-white text-center">
+                  <div className="flex h-full flex-col items-center justify-center rounded-[2rem] border-2 border-dashed border-zinc-200 bg-white text-center">
 
-                    <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-violet-100">
-                      <ListChecks className="h-7 w-7 text-violet-600" />
+                    <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-zinc-100">
+                      <ListChecks className="h-7 w-7 text-zinc-600" />
                     </div>
 
                     <p className="text-sm font-semibold text-slate-800">
@@ -1247,7 +1219,7 @@ export default function StudentDashboard() {
                     <div
                       key={task.id}
                       style={{ height: TASK_ROW_HEIGHT }}
-                      className="flex shrink-0 items-center justify-between gap-4 rounded-xl border-2 border-violet-100 bg-white px-4 shadow-[0_2px_8px_rgba(91,53,190,0.04)] transition-all hover:border-violet-300 hover:shadow-[0_4px_12px_rgba(91,53,190,0.09)]"
+                      className="flex shrink-0 items-center justify-between gap-4 rounded-xl border-2 border-zinc-100 bg-white px-4 shadow-[0_2px_8px_rgba(0,0,0,0.04)] transition-all hover:border-zinc-300 hover:shadow-[0_4px_12px_rgba(0,0,0,0.09)]"
                     >
 
                       {/* TASK DETAILS */}
@@ -1262,7 +1234,7 @@ export default function StudentDashboard() {
                           onCheckedChange={() =>
                             triggerToggleConfirm(task)
                           }
-                          className="border-violet-300 data-[state=checked]:border-violet-600 data-[state=checked]:bg-violet-600"
+                          className="border-zinc-300 data-[state=checked]:border-zinc-600 data-[state=checked]:bg-zinc-600"
                         />
 
                         <div className="min-w-0">
@@ -1309,9 +1281,9 @@ export default function StudentDashboard() {
 
                         {task.proofName ? (
 
-                          <div className="flex items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-medium text-violet-900">
+                          <div className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-900">
 
-                            <Pill className="border-violet-200 bg-violet-100 uppercase text-violet-700">
+                            <Pill className="border-zinc-200 bg-zinc-100 uppercase text-zinc-700">
                               {task.proofType}
                             </Pill>
 
@@ -1326,7 +1298,7 @@ export default function StudentDashboard() {
                               <button
                                 type="button"
                                 onClick={() => handleDownloadProof(task.submissionId)}
-                                className="font-semibold text-violet-700 hover:underline"
+                                className="font-semibold text-zinc-700 hover:underline"
                               >
                                 Download
                               </button>
@@ -1336,7 +1308,7 @@ export default function StudentDashboard() {
 
                         ) : task.canSubmit ? (
 
-                          <Label className="flex cursor-pointer items-center gap-1.5 rounded-lg border-2 border-violet-200 bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-800 transition hover:border-violet-300 hover:bg-violet-100">
+                          <Label className="flex cursor-pointer items-center gap-1.5 rounded-lg border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-800 transition hover:border-zinc-300 hover:bg-zinc-100">
 
                             <Paperclip className="h-3.5 w-3.5" />
 
@@ -1376,7 +1348,7 @@ export default function StudentDashboard() {
                   Original pagination behavior and logic retained
               ================================================== */}
 
-              <div className="h-10 border-t border-violet-100 pt-3">
+              <div className="h-10 border-t border-zinc-100 pt-3">
 
                 {totalPages > 1 && (
 
@@ -1467,7 +1439,7 @@ export default function StudentDashboard() {
 
             {/* RECENT TASKS */}
 
-            <Card className="rounded-2xl border-2 border-violet-100 bg-white shadow-[0_3px_10px_rgba(91,53,190,0.05)]">
+            <Card className="rounded-2xl border-2 border-zinc-100 bg-white shadow-[0_3px_10px_rgba(0,0,0,0.045)]">
 
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm font-bold text-slate-900">
@@ -1486,7 +1458,7 @@ export default function StudentDashboard() {
 
                     <div
                       key={task.task_id ?? index}
-                      className="flex items-center justify-between rounded-xl border border-violet-100 bg-violet-50/50 px-3 py-2 text-sm"
+                      className="flex items-center justify-between rounded-xl border border-zinc-100 bg-zinc-50/50 px-3 py-2 text-sm"
                     >
 
                       <span className="truncate pr-3 font-medium text-slate-700">
@@ -1494,7 +1466,7 @@ export default function StudentDashboard() {
                           `Week ${task.week_number}`}
                       </span>
 
-                      <Pill className="border-violet-200 bg-violet-100 text-violet-700">
+                      <Pill className="border-zinc-200 bg-zinc-100 text-zinc-700">
                         {task.status}
                       </Pill>
 
@@ -1507,7 +1479,7 @@ export default function StudentDashboard() {
 
             {/* RECENT ACTIVITY */}
 
-            <Card className="rounded-2xl border-2 border-violet-100 bg-white shadow-[0_3px_10px_rgba(91,53,190,0.05)]">
+            <Card className="rounded-2xl border-2 border-zinc-100 bg-white shadow-[0_3px_10px_rgba(0,0,0,0.045)]">
 
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm font-bold text-slate-900">
@@ -1525,7 +1497,7 @@ export default function StudentDashboard() {
 
                       <div
                         key={`${item.task_id}-${item.work_id ?? index}`}
-                        className="rounded-xl border border-violet-100 bg-violet-50/50 px-3 py-2"
+                        className="rounded-xl border border-zinc-100 bg-zinc-50/50 px-3 py-2"
                       >
 
                         <p className="text-sm font-semibold text-slate-700">
@@ -1562,137 +1534,59 @@ export default function StudentDashboard() {
       ================================================== */}
 
       <Dialog open={historyDialogOpen} onOpenChange={setHistoryDialogOpen}>
-        <DialogContent className="max-h-[88vh] w-[calc(100%-1.5rem)] max-w-4xl overflow-y-auto rounded-2xl border border-violet-100 p-5 sm:p-7">
+        <DialogContent className="max-h-[88vh] w-[calc(100%-1.5rem)] max-w-4xl overflow-y-auto rounded-2xl border border-zinc-100 p-5 sm:p-7">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-xl font-bold text-slate-900 sm:text-2xl">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-100 text-zinc-700">
                 <History className="h-5 w-5" />
               </span>
               Submission History
             </DialogTitle>
             <DialogDescription className="text-slate-500">
-              Review your weekly submissions or find the week that contains a particular date.
+              Review completed weekly summaries by year and month, or select an ISO week.
             </DialogDescription>
           </DialogHeader>
 
           <div className="mt-2 space-y-5">
             {/* HISTORY FILTERS */}
-            <div className="rounded-2xl border border-violet-100 bg-violet-50/60 p-4 sm:p-5">
-              <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <CalendarDays className="h-4 w-4 text-violet-700" />
+            <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-4 sm:p-5">
+              <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-zinc-900">
+                <CalendarDays className="h-4 w-4 text-zinc-700" />
                 Filter history
               </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-4 sm:grid-cols-3">
                 <div className="space-y-2">
-                  <Label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Filter type
-                  </Label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setHistoryFilterType("week")}
-                      className={`rounded-xl ${
-                        historyFilterType === "week"
-                          ? "border-violet-600 bg-gradient-to-r from-violet-600 to-fuchsia-500 text-white hover:from-violet-700 hover:to-fuchsia-600 hover:text-white"
-                          : "border-violet-200 bg-white text-slate-700 hover:bg-violet-50"
-                      }`}
-                    >
-                      Weekly
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setHistoryFilterType("semester")}
-                      className={`rounded-xl ${
-                        historyFilterType === "semester"
-                          ? "border-violet-600 bg-gradient-to-r from-violet-600 to-fuchsia-500 text-white hover:from-violet-700 hover:to-fuchsia-600 hover:text-white"
-                          : "border-violet-200 bg-white text-slate-700 hover:bg-violet-50"
-                      }`}
-                    >
-                      Semester
-                    </Button>
-                  </div>
+                  <Label htmlFor="history-year-filter" className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Year</Label>
+                  <select id="history-year-filter" value={selectedHistoryYear} onChange={(event) => { setSelectedHistoryYear(event.target.value); setSelectedHistoryWeekId("all"); }} className="h-10 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200">
+                    {Array.from({ length: 8 }, (_, index) => new Date().getFullYear() - index).map((year) => <option key={year} value={year}>{year}</option>)}
+                  </select>
                 </div>
-
                 <div className="space-y-2">
-                  {historyFilterType === "week" ? (
-                    <>
-                      <Label htmlFor="history-week-filter" className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                        Select week
-                      </Label>
-                      <select
-                        id="history-week-filter"
-                        value={selectedHistoryWeekId}
-                        onChange={(event) => setSelectedHistoryWeekId(event.target.value)}
-                        disabled={!sortedHistoryWeeks.length}
-                        className="h-10 w-full rounded-xl border border-violet-200 bg-white px-3 text-sm text-slate-800 outline-none transition focus:border-violet-500 focus:ring-2 focus:ring-violet-100 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {sortedHistoryWeeks.length ? (
-                          <>
-                            <option value="all">All available weeks</option>
-                            {sortedHistoryWeeks.map((week) => (
-                              <option key={getHistoryWeekKey(week)} value={getHistoryWeekKey(week)}>
-                                Week {week.week} ({week.week_start} to {week.week_end})
-                              </option>
-                            ))}
-                          </>
-                        ) : (
-                          <option value="all">No weekly history available</option>
-                        )}
-                      </select>
-                    </>
-                  ) : (
-                    <>
-                      <Label htmlFor="history-year-filter" className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                        Select year
-                      </Label>
-                      <div className="grid grid-cols-[120px_1fr] gap-2">
-                        <select
-                          id="history-year-filter"
-                          value={selectedHistoryYear}
-                          onChange={(event) =>
-                            setSelectedHistoryYear(event.target.value)
-                          }
-                          className="h-10 rounded-xl border border-violet-200 bg-white px-3 text-sm text-slate-800 outline-none"
-                        >
-                          {Array.from({ length: 5 }, (_, index) => new Date().getFullYear() - index).map((year) => (
-                            <option key={year} value={year}>{year}</option>
-                          ))}
-                        </select>
-                        <select
-                          value={selectedHistorySemester}
-                          onChange={(event) =>
-                            setSelectedHistorySemester(event.target.value)
-                          }
-                          className="h-10 rounded-xl border border-violet-200 bg-white px-3 text-sm text-slate-800 outline-none"
-                        >
-                          <option value="1">Semester 1 (Jan–Jun)</option>
-                          <option value="2">Semester 2 (Jul–Dec)</option>
-                        </select>
-                      </div>
-                    </>
-                  )}
+                  <Label htmlFor="history-month-filter" className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Month</Label>
+                  <select id="history-month-filter" value={selectedHistoryMonth} onChange={(event) => { setSelectedHistoryMonth(event.target.value); setSelectedHistoryWeekId("all"); }} className="h-10 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200">
+                    {Array.from({ length: 12 }, (_, index) => index + 1).map((month) => <option key={month} value={month} disabled={Number(selectedHistoryYear) === new Date().getFullYear() && month > new Date().getMonth() + 1}>{new Date(2000, month - 1, 1).toLocaleString("en-US", { month: "long" })}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="history-week-filter" className="text-xs font-semibold uppercase tracking-wide text-zinc-500">ISO week</Label>
+                  <select id="history-week-filter" value={selectedHistoryWeekId} onChange={(event) => setSelectedHistoryWeekId(event.target.value)} disabled={!sortedAvailableHistoryWeeks.length} className="h-10 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200 disabled:cursor-not-allowed disabled:opacity-60">
+                    <option value="all">All completed weeks</option>
+                    {sortedAvailableHistoryWeeks.map((week) => <option key={getHistoryWeekKey(week)} value={String(week.week)}>Week {week.week} ({week.week_start} to {week.week_end})</option>)}
+                  </select>
                 </div>
               </div>
-
-              {historyFilterType === "semester" && (
-                <p className="mt-3 text-xs text-slate-500">
-                  Showing weekly history for {selectedHistoryYear}, Semester {selectedHistorySemester}.
-                </p>
-              )}
+              <p className="mt-3 text-xs text-zinc-500">Choose a year and month to view all completed weeks, or select a week for its summary.</p>
             </div>
 
             {isLoadingHistory && (
-              <div className="flex items-center justify-center gap-2 py-8 text-sm font-medium text-violet-700">
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-violet-200 border-t-violet-700" />
+              <div className="flex items-center justify-center gap-2 py-8 text-sm font-medium text-zinc-700">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-zinc-200 border-t-zinc-700" />
                 Loading history...
               </div>
             )}
 
             {historyError && (
-              <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              <p className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-700">
                 {historyError}
               </p>
             )}
@@ -1722,7 +1616,7 @@ export default function StudentDashboard() {
                               {week.week_start} to {week.week_end}
                             </CardDescription>
                           </div>
-                          <span className="text-sm font-semibold text-violet-700">
+                          <span className="text-sm font-semibold text-zinc-700">
                             {completionRate}% completion
                           </span>
                         </div>
@@ -1738,7 +1632,7 @@ export default function StudentDashboard() {
                           </div>
                           <div>
                             <p className="text-xs text-slate-500">Completed</p>
-                            <p className="mt-1 text-2xl font-bold text-violet-700">
+                            <p className="mt-1 text-2xl font-bold text-zinc-700">
                               {completed}
                             </p>
                           </div>
@@ -1753,11 +1647,11 @@ export default function StudentDashboard() {
                         <div>
                           <div className="mb-2 flex items-center justify-between gap-3 text-xs">
                             <span className="font-semibold text-slate-600">Weekly completion</span>
-                            <span className="font-bold text-violet-700">{completed} / {assigned}</span>
+                            <span className="font-bold text-zinc-700">{completed} / {assigned}</span>
                           </div>
-                          <div className="h-2.5 overflow-hidden rounded-full bg-violet-100">
+                          <div className="h-2.5 overflow-hidden rounded-full bg-zinc-100">
                             <div
-                              className="h-full rounded-full bg-gradient-to-r from-violet-600 to-fuchsia-500 transition-all"
+                              className="h-full rounded-full bg-gradient-to-r from-zinc-600 to-zinc-500 transition-all"
                               style={{ width: `${completionRate}%` }}
                             />
                           </div>
@@ -1768,24 +1662,20 @@ export default function StudentDashboard() {
                 })}
 
                 <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-500">
-                  This history response contains weekly totals. To display individual task titles, submission dates, proof files, and mentor feedback for the selected date, the history API must also return daily submission records.
+                  History is summarized by ISO week. Choose a week above to load its totals.
                 </p>
               </div>
             ) : (
               !isLoadingHistory && (
-                <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-violet-200 bg-white px-5 py-12 text-center">
-                  <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-violet-100 text-violet-700">
+                <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-zinc-200 bg-white px-5 py-12 text-center">
+                  <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-zinc-100 text-zinc-700">
                     <CalendarDays className="h-6 w-6" />
                   </div>
                   <p className="font-semibold text-slate-800">
-                    {historyFilterType === "date"
-                      ? "No weekly history found for this date"
-                      : "No weekly history available"}
+                    {selectedHistoryWeekId !== "all" ? "No history found for this ISO week" : "No completed weeks for this month"}
                   </p>
                   <p className="mt-1 max-w-md text-sm text-slate-500">
-                    {historyFilterType === "date"
-                      ? "Choose another date to find its weekly submission summary."
-                      : "Your weekly submission summaries will appear here when they are available."}
+                    {selectedHistoryWeekId !== "all" ? "Choose another week or month." : "Completed weekly summaries will appear here when available."}
                   </p>
                 </div>
               )
@@ -1808,7 +1698,7 @@ export default function StudentDashboard() {
         }
       >
 
-        <DialogContent className="rounded-2xl border-2 border-violet-100 sm:max-w-md">
+        <DialogContent className="rounded-2xl border-2 border-zinc-100 sm:max-w-md">
 
           <form
             onSubmit={handleProfileUpdate}
@@ -1843,7 +1733,7 @@ export default function StudentDashboard() {
                     name: e.target.value,
                   }))
                 }
-                className="rounded-lg border-violet-200 focus-visible:ring-violet-200"
+                className="rounded-lg border-zinc-200 focus-visible:ring-zinc-200"
               />
 
             </div>
@@ -1864,7 +1754,7 @@ export default function StudentDashboard() {
                     department: e.target.value,
                   }))
                 }
-                className="rounded-lg border-violet-200 focus-visible:ring-violet-200"
+                className="rounded-lg border-zinc-200 focus-visible:ring-zinc-200"
               />
 
             </div>
@@ -1887,7 +1777,7 @@ export default function StudentDashboard() {
                     year: e.target.value,
                   }))
                 }
-                className="rounded-lg border-violet-200 focus-visible:ring-violet-200"
+                className="rounded-lg border-zinc-200 focus-visible:ring-zinc-200"
               />
 
             </div>
@@ -1897,7 +1787,7 @@ export default function StudentDashboard() {
               <Button
                 type="button"
                 variant="outline"
-                className="rounded-lg border-violet-200"
+                className="rounded-lg border-zinc-200"
                 onClick={() =>
                   setProfileEdit((previous) => ({
                     ...previous,
@@ -1910,7 +1800,7 @@ export default function StudentDashboard() {
 
               <Button
                 type="submit"
-                className="rounded-lg bg-gradient-to-r from-violet-600 to-fuchsia-500 text-white hover:from-violet-700 hover:to-fuchsia-600"
+                className="rounded-lg bg-gradient-to-r from-zinc-600 to-zinc-500 text-white hover:from-zinc-700 hover:to-zinc-600"
               >
                 Save Changes
               </Button>
@@ -1935,7 +1825,7 @@ export default function StudentDashboard() {
         }}
       >
 
-        <DialogContent className="rounded-2xl border-2 border-violet-100 sm:max-w-md">
+        <DialogContent className="rounded-2xl border-2 border-zinc-100 sm:max-w-md">
 
           <DialogHeader>
 
@@ -1962,7 +1852,7 @@ export default function StudentDashboard() {
               type="button"
               variant="outline"
               disabled={isSubmittingConfirm}
-              className="rounded-lg border-violet-200"
+              className="rounded-lg border-zinc-200"
               onClick={() =>
                 setConfirmModal(CLOSED_CONFIRM)
               }
@@ -1974,7 +1864,7 @@ export default function StudentDashboard() {
               type="button"
               disabled={isSubmittingConfirm}
               onClick={handleConfirmAction}
-              className="rounded-lg bg-gradient-to-r from-violet-600 to-fuchsia-500 text-white hover:from-violet-700 hover:to-fuchsia-600"
+              className="rounded-lg bg-gradient-to-r from-zinc-600 to-zinc-500 text-white hover:from-zinc-700 hover:to-zinc-600"
             >
               {isSubmittingConfirm
                 ? "Saving..."
