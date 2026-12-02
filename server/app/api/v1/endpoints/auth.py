@@ -69,7 +69,7 @@ def login(
         value=access_token,
         httponly=True,
         secure=not settings.DEBUG,
-        samesite=None,
+        samesite="none",
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         path="/",
     )
@@ -254,7 +254,7 @@ def logout(request: Request, response: Response):
         key="access_token",
         httponly=True,
         secure=not settings.DEBUG,
-        samesite="lax",
+        samesite="none",
         path="/",
     )
     return {"message": "Logout successful."}
